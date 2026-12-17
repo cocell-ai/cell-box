@@ -19,8 +19,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/archivelimits"
-	"github.com/jingyugao/cell-box/internal/objectstorage"
+	"github.com/cocell-ai/cell-box/internal/archivelimits"
+	"github.com/cocell-ai/cell-box/internal/objectstorage"
 	"golang.org/x/sys/unix"
 )
 

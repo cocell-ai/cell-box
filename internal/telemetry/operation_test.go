@@ -3,7 +3,7 @@ package telemetry
 import (
 	"context"
 	"encoding/json"
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
 	"go.opentelemetry.io/otel/trace"
 	"testing"
 	"time"

@@ -3,9 +3,9 @@ package resumable
 import (
 	"context"
 	"errors"
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/inventory"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/inventory"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"

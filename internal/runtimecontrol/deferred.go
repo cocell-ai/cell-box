@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/telemetry"
 	jsonpatch "github.com/evanphx/json-patch/v5"
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/telemetry"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"

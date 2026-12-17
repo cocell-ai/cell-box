@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	"github.com/jingyugao/cell-box/internal/telemetry"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/telemetry"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"

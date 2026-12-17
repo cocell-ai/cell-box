@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/jingyugao/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 )
 
 // WorkloadHealth describes the current workload for running port checks.

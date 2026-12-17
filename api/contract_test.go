@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jingyugao/cell-box/internal/catalog"
-	"github.com/jingyugao/cell-box/internal/guestapi"
-	"github.com/jingyugao/cell-box/internal/service"
+	"github.com/cocell-ai/cell-box/internal/catalog"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/service"
 	"sigs.k8s.io/yaml"
 )
 

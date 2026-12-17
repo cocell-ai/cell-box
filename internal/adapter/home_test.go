@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jingyugao/cell-box/internal/homevolume"
-	"github.com/jingyugao/cell-box/internal/node"
+	"github.com/cocell-ai/cell-box/internal/homevolume"
+	"github.com/cocell-ai/cell-box/internal/node"
 )
 
 func homeChildFixture(t *testing.T) (Adapter, node.Ticket, string, string, string, map[string]string) {

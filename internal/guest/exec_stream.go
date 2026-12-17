@@ -17,9 +17,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 	"github.com/creack/pty"
 	"github.com/gorilla/websocket"
-	"github.com/jingyugao/cell-box/internal/guestapi"
 	"golang.org/x/sys/unix"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	rc "k8s.io/apimachinery/pkg/util/remotecommand"

@@ -13,8 +13,8 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/guestapi"
-	"github.com/jingyugao/cell-box/internal/image"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/image"
 )
 
 type imageBuilder struct {

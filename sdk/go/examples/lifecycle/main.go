@@ -15,7 +15,7 @@ import (
 	"os"
 	"time"
 
-	cellbox "github.com/jingyugao/cell-box/sdk/go"
+	cellbox "github.com/cocell-ai/cell-box/sdk/go"
 )
 
 const workspaceFile = "cellbox-sdk-lifecycle-example.txt"

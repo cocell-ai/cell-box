@@ -17,7 +17,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/jingyugao/cell-box/internal/archivelimits"
+	"github.com/cocell-ai/cell-box/internal/archivelimits"
 	"golang.org/x/sys/unix"
 )
 

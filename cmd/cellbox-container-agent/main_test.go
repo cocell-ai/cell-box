@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/jingyugao/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 )
 
 func TestProtocolVersionCommand(t *testing.T) {

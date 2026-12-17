@@ -21,13 +21,13 @@ import (
 	"sync"
 	"time"
 
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/guestapi"
-	"github.com/jingyugao/cell-box/internal/homevolume"
-	"github.com/jingyugao/cell-box/internal/inventory"
-	"github.com/jingyugao/cell-box/internal/objectstorage"
-	"github.com/jingyugao/cell-box/internal/pathguard"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/homevolume"
+	"github.com/cocell-ai/cell-box/internal/inventory"
+	"github.com/cocell-ai/cell-box/internal/objectstorage"
+	"github.com/cocell-ai/cell-box/internal/pathguard"
 	"golang.org/x/sys/unix"
 )
 

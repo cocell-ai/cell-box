@@ -4,9 +4,9 @@ import (
 	"errors"
 	"testing"
 
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/runtimecontrol"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/runtimecontrol"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 

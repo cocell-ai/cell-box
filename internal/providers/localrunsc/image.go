@@ -13,11 +13,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/guestapi"
-	"github.com/jingyugao/cell-box/internal/homevolume"
-	"github.com/jingyugao/cell-box/internal/image"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/homevolume"
+	"github.com/cocell-ai/cell-box/internal/image"
 )
 
 // Cache only immutable OCI blobs. Each execution gets a separate writable unpack.

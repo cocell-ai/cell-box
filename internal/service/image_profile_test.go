@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	"github.com/jingyugao/cell-box/internal/guestapi"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 )
 
 func TestApplyImageConfigurationAutoTrustsExactImageAndClonesProfile(t *testing.T) {

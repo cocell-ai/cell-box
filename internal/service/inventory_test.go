@@ -3,8 +3,8 @@ package service
 import (
 	"context"
 	"errors"
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/inventory"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/inventory"
 	"net/http"
 	"testing"
 	"time"

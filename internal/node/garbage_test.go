@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/jingyugao/cell-box/internal/inventory"
+	"github.com/cocell-ai/cell-box/internal/inventory"
 )
 
 func TestSnapshotCleanupSurvivesRestartAndPreservesNextCheckpoint(t *testing.T) {

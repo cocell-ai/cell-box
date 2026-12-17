@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/jingyugao/cell-box/internal/catalog"
+	"github.com/cocell-ai/cell-box/internal/catalog"
 )
 
 // Template is a runtime projection of an immutable catalog revision. It is not

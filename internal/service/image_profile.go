@@ -8,9 +8,9 @@ import (
 	"slices"
 	"strings"
 
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	"github.com/jingyugao/cell-box/internal/catalog"
-	"github.com/jingyugao/cell-box/internal/guestapi"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/catalog"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 )
 
 func (s *Service) finalizeImageProfile(ctx context.Context, client string, in catalog.BuildInput, result catalog.BuildResult) (catalog.FinalizedProfile, error) {

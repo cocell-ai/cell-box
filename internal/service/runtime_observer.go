@@ -1,7 +1,7 @@
 package service
 
 import (
-	"github.com/jingyugao/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
 	"time"
 )
 

@@ -14,9 +14,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/directoryarchive"
-	"github.com/jingyugao/cell-box/internal/homevolume"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/directoryarchive"
+	"github.com/cocell-ai/cell-box/internal/homevolume"
 	"golang.org/x/sys/unix"
 )
 

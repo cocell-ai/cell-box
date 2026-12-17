@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	runtimebackend "github.com/jingyugao/cell-box/internal/runtime"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	runtimebackend "github.com/cocell-ai/cell-box/internal/runtime"
 	"google.golang.org/grpc"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"

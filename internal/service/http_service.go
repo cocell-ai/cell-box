@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 )
 
 // HTTPService opts one business port into direct Kubernetes Service routing.

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/warmtemplates"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/warmtemplates"
 )
 
 func TestBuildAndObserveWarmTemplatesWithoutKubernetesConfigMaps(t *testing.T) {

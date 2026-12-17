@@ -17,10 +17,10 @@ import (
 
 	"crypto/sha256"
 	"encoding/hex"
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/catalog"
-	"github.com/jingyugao/cell-box/internal/guestapi"
-	"github.com/jingyugao/cell-box/internal/image"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/catalog"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/image"
 )
 
 const testClientToken = "client-a-secret-abcdefghijklmnopqrstuvwxyz"

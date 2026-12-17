@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"net"
 
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 	"k8s.io/apimachinery/pkg/types"
 )
 

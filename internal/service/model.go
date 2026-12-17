@@ -4,13 +4,13 @@ import (
 	"context"
 	"time"
 
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/catalog"
-	"github.com/jingyugao/cell-box/internal/guestapi"
-	"github.com/jingyugao/cell-box/internal/objectstorage"
-	"github.com/jingyugao/cell-box/internal/runtimecontrol"
-	"github.com/jingyugao/cell-box/internal/volumebackup"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/catalog"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/objectstorage"
+	"github.com/cocell-ai/cell-box/internal/runtimecontrol"
+	"github.com/cocell-ai/cell-box/internal/volumebackup"
 )
 
 type Profile struct {

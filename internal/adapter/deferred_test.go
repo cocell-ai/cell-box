@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/homevolume"
-	"github.com/jingyugao/cell-box/internal/node"
+	"github.com/cocell-ai/cell-box/internal/homevolume"
+	"github.com/cocell-ai/cell-box/internal/node"
 )
 
 // The whole deferred restore: a slot built from one Box waits, another Box

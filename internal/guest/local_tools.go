@@ -18,8 +18,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 	"github.com/creack/pty"
-	"github.com/jingyugao/cell-box/internal/guestapi"
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )

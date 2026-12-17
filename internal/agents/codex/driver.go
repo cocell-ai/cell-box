@@ -1,7 +1,7 @@
 // Package codex maps release hooks to the Codex hooks.json format.
 package codex
 
-import "github.com/jingyugao/cell-box/api/agentconfig"
+import "github.com/cocell-ai/cell-box/api/agentconfig"
 
 const ConfigPath = "etc/codex/hooks.json"
 

@@ -13,10 +13,10 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/jingyugao/cell-box/api/agentconfig"
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	"github.com/jingyugao/cell-box/internal/agents"
-	"github.com/jingyugao/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/api/agentconfig"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/agents"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 	"golang.org/x/sys/unix"
 )
 

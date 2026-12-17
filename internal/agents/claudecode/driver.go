@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 
-	"github.com/jingyugao/cell-box/api/agentconfig"
+	"github.com/cocell-ai/cell-box/api/agentconfig"
 )
 
 const ConfigPath = "etc/claude-code/managed-settings.json"

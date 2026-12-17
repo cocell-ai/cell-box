@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/homevolume"
-	"github.com/jingyugao/cell-box/internal/objectstorage"
-	runtimebackend "github.com/jingyugao/cell-box/internal/runtime"
-	"github.com/jingyugao/cell-box/internal/workspacearchive"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/homevolume"
+	"github.com/cocell-ai/cell-box/internal/objectstorage"
+	runtimebackend "github.com/cocell-ai/cell-box/internal/runtime"
+	"github.com/cocell-ai/cell-box/internal/workspacearchive"
 )
 
 // CaptureWorkspaceArchive exports the configured workspace from a stopped

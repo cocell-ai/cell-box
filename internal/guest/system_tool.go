@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 )
 
 const systemToolPath = "/usr/local/bin:/usr/bin:/bin"

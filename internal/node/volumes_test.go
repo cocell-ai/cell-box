@@ -6,8 +6,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/jingyugao/cell-box/internal/guestapi"
-	"github.com/jingyugao/cell-box/internal/homevolume"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/homevolume"
 )
 
 func TestVolumeCreationAssignsGuestOwnership(t *testing.T) {

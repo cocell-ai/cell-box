@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 )
 
 func purgeService(store *Store) *Service {

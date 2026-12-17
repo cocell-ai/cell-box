@@ -4,8 +4,8 @@ package main
 
 import (
 	"fmt"
-	"github.com/jingyugao/cell-box/internal/adapter"
-	"github.com/jingyugao/cell-box/internal/version"
+	"github.com/cocell-ai/cell-box/internal/adapter"
+	"github.com/cocell-ai/cell-box/internal/version"
 	"os"
 )
 
