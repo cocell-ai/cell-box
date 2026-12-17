@@ -5,7 +5,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     sed -i "s|http://deb.debian.org|$DEBIAN_MIRROR|g" /etc/apt/sources.list.d/debian.sources && \
     apt-get -o Acquire::Retries=2 update -qq && \
     DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=2 install -y --no-install-recommends \
-      bash ca-certificates curl wget git openssh-client rsync tar gzip unzip \
+      bash ca-certificates curl wget git openssh-client netcat-openbsd rsync tar gzip unzip \
       jq ripgrep fd-find tmux procps util-linux make g++ \
       python3 python3-venv php-cli composer php-curl php-zip php-xml && \
     ln -s /usr/bin/fdfind /usr/local/bin/fd
@@ -20,5 +20,4 @@ RUN curl -fsSL --retry 2 --max-time 120 https://github.com/jpillora/chisel/relea
     echo '93e411b65d08e4524c629757f6b62ba601b6e5174576d3ba24266b671fd0c686  /tmp/chisel.gz' | sha256sum -c - && \
     gzip -dc /tmp/chisel.gz > /usr/local/bin/chisel && chmod 755 /usr/local/bin/chisel && rm /tmp/chisel.gz
 COPY git-ssh.conf /etc/cellbox/git-ssh.conf
-RUN git config --system core.sshCommand 'ssh -F /etc/cellbox/git-ssh.conf' && \
-    mkdir /etc/cellbox/git-ssh
+RUN git config --system core.sshCommand 'ssh -F /etc/cellbox/git-ssh.conf'
