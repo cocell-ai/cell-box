@@ -1,3 +1,3 @@
-module github.com/jingyugao/cell-box/integrations/traefik
+module github.com/cocell-ai/cell-box/integrations/traefik
 
 go 1.21

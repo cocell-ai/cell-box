@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/homevolume"
-	"github.com/jingyugao/cell-box/internal/node"
-	"github.com/jingyugao/cell-box/internal/objectstorage"
-	"github.com/jingyugao/cell-box/internal/volumebackup"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/homevolume"
+	"github.com/cocell-ai/cell-box/internal/node"
+	"github.com/cocell-ai/cell-box/internal/objectstorage"
+	"github.com/cocell-ai/cell-box/internal/volumebackup"
 )
 
 func (p *diskCoreProvider) WithStoppedVolume(ctx context.Context, spec boxprovider.VolumeSpec, work func(string) error) error {

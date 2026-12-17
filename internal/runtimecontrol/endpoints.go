@@ -3,7 +3,7 @@ package runtimecontrol
 import (
 	"net"
 
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
 	"k8s.io/apimachinery/pkg/types"
 )
 

@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 )

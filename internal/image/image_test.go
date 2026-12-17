@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jingyugao/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 )
 
 const baseID = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"

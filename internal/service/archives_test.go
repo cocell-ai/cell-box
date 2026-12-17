@@ -18,10 +18,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/jingyugao/cell-box/internal/archivelimits"
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/guestapi"
-	"github.com/jingyugao/cell-box/internal/objectstorage"
+	"github.com/cocell-ai/cell-box/internal/archivelimits"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/objectstorage"
 )
 
 type archiveTestEntry struct {

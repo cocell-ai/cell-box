@@ -9,8 +9,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/warmtemplates"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/warmtemplates"
 )
 
 // BuildWarmTemplates converts catalog revisions into the exact runtime specs

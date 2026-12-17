@@ -3,7 +3,7 @@ package service
 import (
 	"encoding/json"
 	"errors"
-	"github.com/jingyugao/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 	"net/http"
 	"net/http/httptest"
 	"strings"

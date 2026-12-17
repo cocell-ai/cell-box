@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 )
 
 var idPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$`)

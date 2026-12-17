@@ -1,6 +1,6 @@
 # Go SDK guide
 
-The Go SDK lives in [`sdk/go`](../sdk/go). It requires Go 1.22 and its module path is `github.com/jingyugao/cell-box/sdk/go`. It is developed together with the Cellbox source and is not yet published as a tagged Go module, so applications reference this repository through a local `replace`.
+The Go SDK lives in [`sdk/go`](../sdk/go). It requires Go 1.22 and its module path is `github.com/cocell-ai/cell-box/sdk/go`. It is developed together with the Cellbox source and is not yet published as a tagged Go module, so applications reference this repository through a local `replace`.
 
 Terms such as Box, Template, Revision and Operation are defined in [Concepts and terminology](concepts.md). The SDK type for a Box is named `Sandbox`.
 
@@ -9,8 +9,8 @@ Terms such as Box, Template, Revision and Operation are defined in [Concepts and
 In the application's Go module directory, replace the SDK with a local checkout and add the dependency:
 
 ```sh
-go mod edit -replace=github.com/jingyugao/cell-box/sdk/go=/path/to/cell-box/sdk/go
-go get github.com/jingyugao/cell-box/sdk/go@v0.0.0
+go mod edit -replace=github.com/cocell-ai/cell-box/sdk/go=/path/to/cell-box/sdk/go
+go get github.com/cocell-ai/cell-box/sdk/go@v0.0.0
 ```
 
 Use the absolute path of your own Cellbox checkout. Until a tagged release exists, keep the `replace` line in the application's `go.mod`. Run `go mod tidy` when needed to update `go.sum`.
@@ -60,7 +60,7 @@ import (
 	"fmt"
 	"time"
 
-	cellbox "github.com/jingyugao/cell-box/sdk/go"
+	cellbox "github.com/cocell-ai/cell-box/sdk/go"
 )
 
 func build(ctx context.Context, c *cellbox.Client) error {
@@ -121,7 +121,7 @@ import (
 	"fmt"
 	"time"
 
-	cellbox "github.com/jingyugao/cell-box/sdk/go"
+	cellbox "github.com/cocell-ai/cell-box/sdk/go"
 )
 
 op, err := client.BuildRevision(ctx, templateID, buildInput)

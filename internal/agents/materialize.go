@@ -15,9 +15,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/jingyugao/cell-box/api/agentconfig"
-	"github.com/jingyugao/cell-box/internal/agents/claudecode"
-	"github.com/jingyugao/cell-box/internal/agents/codex"
+	"github.com/cocell-ai/cell-box/api/agentconfig"
+	"github.com/cocell-ai/cell-box/internal/agents/claudecode"
+	"github.com/cocell-ai/cell-box/internal/agents/codex"
 	"golang.org/x/sys/unix"
 )
 

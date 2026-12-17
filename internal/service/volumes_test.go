@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/homevolume"
-	"github.com/jingyugao/cell-box/internal/node"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/homevolume"
+	"github.com/cocell-ai/cell-box/internal/node"
 )
 
 // Exercise real disk identities behind the HTTP service, while the

@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/harness"
+	"github.com/cocell-ai/cell-box/internal/image"
 	"github.com/google/go-containerregistry/pkg/name"
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	"github.com/jingyugao/cell-box/internal/guestapi"
-	"github.com/jingyugao/cell-box/internal/harness"
-	"github.com/jingyugao/cell-box/internal/image"
 )
 
 const harnessReleaseKind = "harness-releases"

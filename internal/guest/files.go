@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jingyugao/cell-box/internal/archivelimits"
-	"github.com/jingyugao/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/archivelimits"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 	"golang.org/x/sys/unix"
 )
 

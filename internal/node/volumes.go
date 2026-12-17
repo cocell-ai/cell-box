@@ -8,9 +8,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/guestapi"
-	"github.com/jingyugao/cell-box/internal/homevolume"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/homevolume"
 )
 
 // WithStoppedVolume exposes an independent volume's data directory while

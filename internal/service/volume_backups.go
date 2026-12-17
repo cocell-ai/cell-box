@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/volumebackup"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/volumebackup"
 )
 
 type volumeBackupEngine interface {

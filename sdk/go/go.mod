@@ -1,3 +1,3 @@
-module github.com/jingyugao/cell-box/sdk/go
+module github.com/cocell-ai/cell-box/sdk/go
 
 go 1.22

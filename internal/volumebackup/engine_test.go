@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/objectstorage"
+	"github.com/cocell-ai/cell-box/internal/objectstorage"
 )
 
 func TestConfigValidateDefaultsAndBounds(t *testing.T) {

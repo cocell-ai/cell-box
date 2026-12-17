@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/jingyugao/cell-box/api/agentconfig"
+	"github.com/cocell-ai/cell-box/api/agentconfig"
 	"golang.org/x/sys/unix"
 )
 

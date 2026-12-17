@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	"github.com/jingyugao/cell-box/internal/image"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/image"
 	cri "k8s.io/cri-api/pkg/apis/runtime/v1"
 )
 

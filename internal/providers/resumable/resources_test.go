@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/jingyugao/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
 	core "k8s.io/api/core/v1"
 )
 

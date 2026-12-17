@@ -12,13 +12,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cocell-ai/cell-box/internal/harness"
+	"github.com/cocell-ai/cell-box/internal/image"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
-	"github.com/jingyugao/cell-box/internal/harness"
-	"github.com/jingyugao/cell-box/internal/image"
 )
 
 const usage = `Usage: cellbox-agent-image COMMAND ...

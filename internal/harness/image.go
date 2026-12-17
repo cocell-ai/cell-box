@@ -15,11 +15,11 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/cocell-ai/cell-box/api/agentconfig"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/image"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/jingyugao/cell-box/api/agentconfig"
-	"github.com/jingyugao/cell-box/internal/guestapi"
-	"github.com/jingyugao/cell-box/internal/image"
 )
 
 const (

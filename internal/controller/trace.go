@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/telemetry"
+	"github.com/cocell-ai/cell-box/internal/telemetry"
 )
 
 // traced runs one step of a resume inside its own span, so the time between

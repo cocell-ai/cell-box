@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/objectstorage"
+	"github.com/cocell-ai/cell-box/internal/objectstorage"
 )
 
 func TestS3IntegrationArchivePayloadSurvivesServiceRestart(t *testing.T) {

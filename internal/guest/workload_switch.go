@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jingyugao/cell-box/api/agentconfig"
-	"github.com/jingyugao/cell-box/internal/agents"
-	"github.com/jingyugao/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/api/agentconfig"
+	"github.com/cocell-ai/cell-box/internal/agents"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 )
 
 const workloadRunDir = "/run/cellbox/workload-switch"

@@ -26,11 +26,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jingyugao/cell-box/api/agentconfig"
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	"github.com/jingyugao/cell-box/internal/agents"
-	"github.com/jingyugao/cell-box/internal/archivelimits"
-	"github.com/jingyugao/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/api/agentconfig"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/agents"
+	"github.com/cocell-ai/cell-box/internal/archivelimits"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 	"golang.org/x/sys/unix"
 	"sigs.k8s.io/yaml/goyaml.v3"
 )
@@ -627,7 +627,7 @@ func TestRunTimeoutAndOutput(t *testing.T) {
 		t.Skip("builds guest executable")
 	}
 	bin := filepath.Join(t.TempDir(), "cellbox-container-agent")
-	b := exec.Command("go", "build", "-o", bin, "github.com/jingyugao/cell-box/cmd/cellbox-container-agent")
+	b := exec.Command("go", "build", "-o", bin, "github.com/cocell-ai/cell-box/cmd/cellbox-container-agent")
 	if out, err := b.CombinedOutput(); err != nil {
 		t.Fatalf("build guest: %v: %s", err, out)
 	}
@@ -1203,7 +1203,7 @@ func TestReadOnlyReleaseActivateSwitchAndWorkerHandoff(t *testing.T) {
 				t.Fatalf("build fixture: %v\n%s", err, output)
 			}
 		}
-		build(filepath.Join(scratch, "bin/guest"), "github.com/jingyugao/cell-box/cmd/cellbox-container-agent")
+		build(filepath.Join(scratch, "bin/guest"), "github.com/cocell-ai/cell-box/cmd/cellbox-container-agent")
 		source := filepath.Join(scratch, "app.go")
 		program := `package main
 import ("fmt"; "os"; "time")
@@ -1670,7 +1670,7 @@ func TestManagedWorkloadHandoffAfterExit(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	bin := filepath.Join(dir, "agent")
-	build := exec.Command("go", "build", "-o", bin, "github.com/jingyugao/cell-box/cmd/cellbox-container-agent")
+	build := exec.Command("go", "build", "-o", bin, "github.com/cocell-ai/cell-box/cmd/cellbox-container-agent")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build agent: %v\n%s", err, out)
 	}
@@ -1881,7 +1881,7 @@ func TestExitedSupervisorCleanupDoesNotSignalOldGroup(t *testing.T) {
 func TestWorkerRejectsOldSupervisorBeforeHandshake(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "agent")
-	build := exec.Command("go", "build", "-o", bin, "github.com/jingyugao/cell-box/cmd/cellbox-container-agent")
+	build := exec.Command("go", "build", "-o", bin, "github.com/cocell-ai/cell-box/cmd/cellbox-container-agent")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build agent: %v\n%s", err, out)
 	}

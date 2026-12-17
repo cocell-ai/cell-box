@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/service"
+	"github.com/cocell-ai/cell-box/internal/service"
 )
 
 func TestServerRejectsProfilesAssignedToAnotherRuntime(t *testing.T) {

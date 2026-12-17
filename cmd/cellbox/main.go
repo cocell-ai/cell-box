@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	cb "github.com/jingyugao/cell-box/sdk/go"
+	cb "github.com/cocell-ai/cell-box/sdk/go"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
 	executil "k8s.io/client-go/util/exec"

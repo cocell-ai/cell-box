@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 )
 
 //go:embed skills/cellbox-tools/SKILL.md

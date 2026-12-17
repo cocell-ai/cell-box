@@ -24,8 +24,8 @@ import (
 	"testing"
 	"time"
 
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	"github.com/jingyugao/cell-box/internal/guestapi"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 	"golang.org/x/sys/unix"
 )
 
@@ -93,7 +93,7 @@ func main() {
 	if path != "" && name != "timeout" { if err := os.WriteFile(path, nil, 0600); err != nil { panic(err) } }
 	time.Sleep(5*time.Minute)
 }`)
-		build("bin/guest", "github.com/jingyugao/cell-box/cmd/cellbox-container-agent")
+		build("bin/guest", "github.com/cocell-ai/cell-box/cmd/cellbox-container-agent")
 		build("bin/app", filepath.Join(scratch, "app.go"))
 		for rev, label := range map[string]string{legacy: "legacy", gated: "gated", normal: "normal", timeout: "timeout", exit: "exit", settings: "settings", idle: "idle"} {
 			dir := filepath.Join(root, "versions", rev)

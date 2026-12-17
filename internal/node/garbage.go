@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	"github.com/jingyugao/cell-box/internal/inventory"
-	"github.com/jingyugao/cell-box/internal/telemetry"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/inventory"
+	"github.com/cocell-ai/cell-box/internal/telemetry"
 	"golang.org/x/sync/errgroup"
 )
 

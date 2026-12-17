@@ -8,7 +8,7 @@ package runtime
 import (
 	"context"
 	"errors"
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
 	core "k8s.io/api/core/v1"
 )
 

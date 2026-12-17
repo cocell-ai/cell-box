@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	"github.com/jingyugao/cell-box/internal/service"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/service"
 )
 
 func publishProfileGuests(profiles []service.Profile, nodeBase string) error {

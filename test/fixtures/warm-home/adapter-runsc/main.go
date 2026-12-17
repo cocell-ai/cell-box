@@ -12,9 +12,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/adapter"
-	"github.com/jingyugao/cell-box/internal/homevolume"
-	"github.com/jingyugao/cell-box/internal/node"
+	"github.com/cocell-ai/cell-box/internal/adapter"
+	"github.com/cocell-ai/cell-box/internal/homevolume"
+	"github.com/cocell-ai/cell-box/internal/node"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"

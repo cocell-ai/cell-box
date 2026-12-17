@@ -6,7 +6,7 @@ Cellbox runs untrusted code in sandboxes, so we want to hear about weaknesses in
 
 **Do not open a public issue for a security problem.**
 
-Report it privately through GitHub: open the repository's **Security** tab and choose **Report a vulnerability** ([direct link](https://github.com/jingyugao/cell-box/security/advisories/new)). Include:
+Report it privately through GitHub: open the repository's **Security** tab and choose **Report a vulnerability** ([direct link](https://github.com/cocell-ai/cell-box/security/advisories/new)). Include:
 
 - what you found and which component it affects (API server, guest agent, node wrapper, Helm chart, SDK);
 - the Cellbox version or commit, the gVisor build (`runsc --version`) and the Kubernetes setup;

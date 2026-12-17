@@ -4,7 +4,7 @@ about: Something does not work as documented
 labels: bug
 ---
 
-**Do not report security problems here.** See [SECURITY.md](https://github.com/jingyugao/cell-box/blob/master/SECURITY.md).
+**Do not report security problems here.** See [SECURITY.md](https://github.com/cocell-ai/cell-box/blob/master/SECURITY.md).
 
 ## What happened
 

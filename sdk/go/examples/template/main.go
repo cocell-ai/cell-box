@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	cellbox "github.com/jingyugao/cell-box/sdk/go"
+	cellbox "github.com/cocell-ai/cell-box/sdk/go"
 )
 
 const defaultBuildCommand = `mkdir -p /usr/local/bin && cat > /usr/local/bin/template-tool <<'EOF'

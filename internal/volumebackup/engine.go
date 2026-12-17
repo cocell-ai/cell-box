@@ -21,8 +21,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/directoryarchive"
-	"github.com/jingyugao/cell-box/internal/objectstorage"
+	"github.com/cocell-ai/cell-box/internal/directoryarchive"
+	"github.com/cocell-ai/cell-box/internal/objectstorage"
 )
 
 var (

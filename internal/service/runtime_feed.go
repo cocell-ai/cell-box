@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/telemetry"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/telemetry"
 )
 
 // One stream per Box serves both background projection and lifecycle waiters.

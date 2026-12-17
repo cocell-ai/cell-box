@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/jingyugao/cell-box/internal/objectstorage"
+	"github.com/cocell-ai/cell-box/internal/objectstorage"
 	"io"
 	"net/http"
 	"os"
@@ -18,9 +18,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/archivelimits"
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/workspacearchive"
+	"github.com/cocell-ai/cell-box/internal/archivelimits"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/workspacearchive"
 	"golang.org/x/sys/unix"
 )
 

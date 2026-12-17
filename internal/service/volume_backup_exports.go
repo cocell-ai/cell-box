@@ -9,8 +9,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/directoryarchive"
-	"github.com/jingyugao/cell-box/internal/volumebackup"
+	"github.com/cocell-ai/cell-box/internal/directoryarchive"
+	"github.com/cocell-ai/cell-box/internal/volumebackup"
 )
 
 type volumeBackupDirectoryExporter interface {

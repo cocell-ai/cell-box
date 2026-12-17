@@ -16,8 +16,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/Masterminds/semver/v3"
-	"github.com/jingyugao/cell-box/api/agentconfig"
-	"github.com/jingyugao/cell-box/internal/agents/claudecode"
+	"github.com/cocell-ai/cell-box/api/agentconfig"
+	"github.com/cocell-ai/cell-box/internal/agents/claudecode"
 	"golang.org/x/sys/unix"
 	strictjson "sigs.k8s.io/json"
 )

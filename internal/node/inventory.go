@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 
-	api "github.com/jingyugao/cell-box/api/v1alpha1"
-	"github.com/jingyugao/cell-box/internal/inventory"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/inventory"
 )
 
 // SyncInventory maintains the API's lightweight checkpoint lifecycle index.

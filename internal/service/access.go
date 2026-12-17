@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 	"github.com/gorilla/websocket"
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/guestapi"
 	rc "k8s.io/apimachinery/pkg/util/remotecommand"
 )
 

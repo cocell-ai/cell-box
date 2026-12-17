@@ -15,12 +15,12 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/cocell-ai/cell-box/api/agentconfig"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
-	"github.com/jingyugao/cell-box/api/agentconfig"
 )
 
 // Build packages a dedicated release directory. scratch must be a private,

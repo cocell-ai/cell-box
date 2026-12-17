@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
 	"golang.org/x/sys/unix"
 )
 

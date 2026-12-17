@@ -1,4 +1,4 @@
-module github.com/jingyugao/cell-box
+module github.com/cocell-ai/cell-box
 
 go 1.26.0
 
@@ -14,11 +14,11 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.114.0
 	github.com/aws/smithy-go v1.28.1
 	github.com/cilium/ebpf v0.16.0
+	github.com/cocell-ai/cell-box/sdk/go v0.0.0
 	github.com/creack/pty v1.1.24
 	github.com/fsnotify/fsnotify v1.9.0
 	github.com/google/go-containerregistry v0.22.1
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
-	github.com/jingyugao/cell-box/sdk/go v0.0.0
 	github.com/jingyugao/runsc-tools v0.0.0
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.65.0
 	go.opentelemetry.io/otel v1.41.0
@@ -128,4 +128,4 @@ require (
 	sigs.k8s.io/structured-merge-diff/v6 v6.3.2 // indirect
 )
 
-replace github.com/jingyugao/cell-box/sdk/go => ./sdk/go
+replace github.com/cocell-ai/cell-box/sdk/go => ./sdk/go

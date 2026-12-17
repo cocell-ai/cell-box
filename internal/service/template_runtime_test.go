@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/boxprovider"
-	"github.com/jingyugao/cell-box/internal/catalog"
-	"github.com/jingyugao/cell-box/internal/inventory"
+	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	"github.com/cocell-ai/cell-box/internal/catalog"
+	"github.com/cocell-ai/cell-box/internal/inventory"
 )
 
 type warmRuntimeProbe struct {

@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jingyugao/cell-box/internal/guestapi"
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 )
 
 type Server struct {
