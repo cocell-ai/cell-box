@@ -36,6 +36,7 @@ type project struct {
 	Sandbox struct {
 		Box      string
 		VolumeID string
+		Remote   bool
 	}
 }
 
@@ -184,8 +185,12 @@ func attach(ctx context.Context, p project) (*cb.Sandbox, error) {
 			resumed = true
 			continue
 		}
-		if err = checkShared(ctx, s, p.Cwd); err != nil {
-			return nil, err
+		// Only explicitly remote projects use an independent local ACP directory.
+		// Both modes still require the exact Box and dedicated workspace volume.
+		if !p.Sandbox.Remote {
+			if err = checkShared(ctx, s, p.Cwd); err != nil {
+				return nil, err
+			}
 		}
 		return s, nil
 	}
