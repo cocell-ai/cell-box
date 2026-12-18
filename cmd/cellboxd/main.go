@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command cellbox executes commands in the current project's existing sandbox.
+// Command cellboxd executes commands in the current project's existing sandbox.
 package main
 
 import (
@@ -25,8 +25,8 @@ import (
 	executil "k8s.io/client-go/util/exec"
 )
 
-const usage = `cellbox exec -- COMMAND [ARG ...]
-cellbox mcp [--cwd ABSOLUTE_PROJECT_DIRECTORY]
+const usage = `cellboxd exec -- COMMAND [ARG ...]
+cellboxd mcp [--cwd ABSOLUTE_PROJECT_DIRECTORY]
 Select the Box from the current directory using CELLBOX_PROJECTS_FILE.
 Set CELLBOX_API_URL and CELLBOX_CLIENT_ID. Use a gateway for authentication.
 Arguments appear in the stream URL. Send sensitive input through stdin.`
@@ -263,6 +263,6 @@ func main() {
 	if errors.As(err, &exit) {
 		os.Exit(exit.ExitStatus())
 	}
-	fmt.Fprintln(os.Stderr, "cellbox:", err)
+	fmt.Fprintln(os.Stderr, "cellboxd:", err)
 	os.Exit(125)
 }
