@@ -146,7 +146,8 @@ func attach(ctx context.Context, p project) (*cb.Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	for resumed := false; ; {
+	resumed := false
+	for range 6 {
 		info, err := client.GetSandbox(ctx, p.Sandbox.Box)
 		if err != nil {
 			return nil, err
@@ -168,18 +169,43 @@ func attach(ctx context.Context, p project) (*cb.Sandbox, error) {
 		if matches != 1 {
 			return nil, errors.New("expected one dedicated workspace volume")
 		}
-		if info.OperationID != "" || (info.Phase != "running" && (resumed || info.Phase != "suspended")) {
+		// An idle checkpoint or another caller's resume may already own
+		// this Box. Wait for that operation and validate the new handle.
+		if info.OperationID != "" {
+			op, err := client.GetOperation(ctx, info.OperationID)
+			if err != nil {
+				return nil, err
+			}
+			if op.TargetID != info.ID || (op.Kind != "suspend" && op.Kind != "resume") {
+				return nil, errors.New("Box unavailable or busy")
+			}
+			if op.Status != "succeeded" {
+				if _, err := client.WaitOperation(ctx, info.OperationID); err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
+		if info.Phase != "running" && (resumed || info.Phase != "suspended") {
 			return nil, errors.New("Box unavailable or busy")
 		}
 		s, err := client.Connect(ctx, info.ID)
 		if err != nil {
 			return nil, err
 		}
+		if info.Phase == "suspended" && s.ID == info.ID && s.Generation > info.Generation {
+			continue
+		}
 		if s.ID != info.ID || s.Generation != info.Generation {
 			return nil, errors.New("Box generation changed")
 		}
 		if info.Phase == "suspended" {
 			if _, err = s.Resume(ctx); err != nil {
+				var rejected *cb.APIError
+				if errors.As(err, &rejected) && rejected.StatusCode == http.StatusConflict {
+					resumed = true
+					continue
+				}
 				return nil, err
 			}
 			resumed = true
@@ -194,6 +220,7 @@ func attach(ctx context.Context, p project) (*cb.Sandbox, error) {
 		}
 		return s, nil
 	}
+	return nil, errors.New("Box is changing state")
 }
 
 func run(ctx context.Context, args []string) error {

@@ -53,6 +53,10 @@ type Profile struct {
 	Guest     guestapi.Config `json:"guest"`
 }
 type Config struct {
+	// Live operator policy also covers Boxes created before this setting was enabled.
+	RemoteSandboxProfiles []string `json:"remoteSandboxProfiles,omitempty"`
+	// Optional per-Box overrides in seconds. Other managed Boxes use one hour.
+	RemoteSandboxIdleSeconds map[string]int `json:"remoteSandboxIdleSeconds,omitempty"`
 
 	// HomeStoreID selects the node's pre-mounted external store for new Kubernetes volumes only.
 	HomeStoreID          string                                               `json:"homeStoreId,omitempty"`
@@ -138,6 +142,7 @@ type Box struct {
 	CreatedAt       time.Time    `json:"createdAt"`
 }
 type boxRecord struct {
+	IdleSuspended        bool               `json:"idleSuspended,omitempty"`
 	GuestIdentity        string             `json:"guestIdentity,omitempty"`
 	VolumeMounts         []api.VolumeMount  `json:"volumeMounts,omitempty"`
 	HomeVolumeUID        string             `json:"homeVolumeUID,omitempty"`

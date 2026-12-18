@@ -7,6 +7,7 @@ import (
 	"time"
 
 	api "github.com/cocell-ai/cell-box/api/v1alpha1"
+	"github.com/cocell-ai/cell-box/internal/inventory"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -109,5 +110,25 @@ func TestSuspendDuringExecutionRecoveryCancelsColdStart(t *testing.T) {
 	step(t, r, w)
 	if w.Status.Phase != "Failed" || w.Status.Cycle != 1 {
 		t.Fatal(w.Status)
+	}
+}
+
+func TestRecoveryLimitedToRemoteProfiles(t *testing.T) {
+	r, _, w := recoveryFixture(t)
+	r.RestartOnExecutionLoss = false
+	r.RemoteSandboxProfiles = []string{"sandbox"}
+	w.Labels = map[string]string{"cellbox.jingyugao.github.io/box-id": "test", inventory.ClientLabel: inventory.ClientValue("client")}
+	w.Annotations = map[string]string{inventory.Annotation: `{"clientId":"client","box":{"id":"test","profileId":"sandbox"}}`}
+	if !r.canRecoverExecution(w) {
+		t.Fatal("eligible remote sandbox not recoverable")
+	}
+	r.RemoteSandboxProfiles = []string{"other"}
+	if r.canRecoverExecution(w) {
+		t.Fatal("unrelated profile affected")
+	}
+	r.RemoteSandboxProfiles = []string{"sandbox"}
+	delete(w.Labels, inventory.ClientLabel)
+	if r.canRecoverExecution(w) {
+		t.Fatal("invalid ownership accepted")
 	}
 }

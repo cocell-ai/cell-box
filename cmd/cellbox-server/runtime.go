@@ -39,6 +39,7 @@ type nodeOptions struct {
 	HostMountNamespace               bool
 	WarmPoolSize                     int
 	RestartOnExecutionLoss           bool
+	RemoteSandboxProfiles            []string
 }
 
 func (o nodeOptions) runtimeClass() string {
@@ -188,7 +189,7 @@ func newRuntime(kube *rest.Config, options nodeOptions, readDesired func(context
 		defer cancel()
 		return backend.CacheImage(pull, image)
 	}
-	r := &controller.Reconciler{Client: local, Runtime: backend, NodeName: options.Node, NodeBase: options.nodeBase(), RuntimeClass: options.runtimeClass(), RestartOnExecutionLoss: options.RestartOnExecutionLoss}
+	r := &controller.Reconciler{Client: local, Runtime: backend, NodeName: options.Node, NodeBase: options.nodeBase(), RuntimeClass: options.runtimeClass(), RestartOnExecutionLoss: options.RestartOnExecutionLoss, RemoteSandboxProfiles: options.RemoteSandboxProfiles}
 	if err = mgr.Add(&runtimecontrol.Synchronizer{Client: local}); err != nil {
 		return nil, nil, nil, err
 	}
@@ -224,6 +225,7 @@ func serveUnified(parent context.Context, config service.Config, dockerBinary st
 	var backend *node.Backend
 	var app *service.Service
 	if options.Node != "" {
+		options.RemoteSandboxProfiles = config.RemoteSandboxProfiles
 		p, m, b, err := newRuntime(kube, options, func(ctx context.Context) ([]warmtemplates.Template, string, error) {
 			if app == nil {
 				return nil, "", errors.New("template store is not initialized")

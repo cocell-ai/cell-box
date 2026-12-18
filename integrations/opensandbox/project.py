@@ -88,15 +88,33 @@ class ProjectServer(MCPServer):
         self.box = box
         self.state = ServerState()
         self.attach_lock = asyncio.Lock()
+        self.active_calls = 0
         register_tools(self, state=self.state)
 
     async def call_tool(self, name, arguments, context=None):
         if name not in TOOLS or arguments.get("sandbox_id") != "project":
             raise ToolError("Only sandbox_id='project' is available")
         async with self.attach_lock:
-            if not await self.state.get("project"):
+            sandbox = await self.state.get("project")
+            # A cold restart loses execd and its token. Probe only on demand,
+            # never while another tool is using this client. Do not replay tools.
+            if sandbox and not self.active_calls:
+                try:
+                    async with asyncio.timeout(15):
+                        healthy = await sandbox.is_healthy()
+                except TimeoutError:
+                    healthy = False
+                if not healthy:
+                    await self.state.remove("project")
+                    await sandbox.close()
+                    sandbox = None
+            if not sandbox:
                 await self.state.add(await connect(self.box))
-        return await super().call_tool(name, arguments, context)
+            self.active_calls += 1
+        try:
+            return await super().call_tool(name, arguments, context)
+        finally:
+            self.active_calls -= 1
 
     async def serve(self):
         for tool in await self.list_tools():

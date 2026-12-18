@@ -24,7 +24,7 @@ func (s *Service) internalService(w http.ResponseWriter, r *http.Request) {
 		fail(w, apiError("INVALID_REQUEST", "Invalid service port"))
 		return
 	}
-	b, release, err := s.beginIOWithPolicy(clientID(r), r.PathValue("id"), true)
+	b, release, err := s.beginOnDemand(r.Context(), clientID(r), r.PathValue("id"), true)
 	if err != nil {
 		fail(w, err)
 		return
