@@ -19,6 +19,4 @@ description: 在当前项目的 Cellbox 远端沙箱执行命令。用于安装�
 
 排查时用 `command_get_status` 查看状态，`command_get_logs` 读取输出，使用返回的 `cursor` 续读。需要停止时用 `command_interrupt` 并确认服务已关闭。
 
-## 无 MCP 的终端环境
-
-仅当客户端未提供 Cellbox MCP 且允许使用 Shell 时，在项目目录运行 `cellbox exec -- COMMAND [ARG ...]`。管道和重定向交给远端 Shell。参数可能出现在 URL 中，敏感内容通过标准输入传递。映射或远端执行失败时报告错误，不在 Agent 本机执行项目命令。
+若未提供 Cellbox MCP 或连接失败，报告具体错误，不在 Agent 本机执行项目命令。

@@ -29,7 +29,7 @@ async def bootstrap():
     for mode in ("probe", "install"):
         with open(ROOT / "execd.gz" if mode == "install" else os.devnull, "rb") as source:
             proc = await asyncio.create_subprocess_exec(
-                "/usr/local/bin/cellbox", "exec", "--", "/bin/sh", "-c", script, "bootstrap", digest, mode,
+                "/usr/local/libexec/cellboxd", "exec", "--", "/bin/sh", "-c", script, "bootstrap", digest, mode,
                 stdin=source, stdout=asyncio.subprocess.PIPE,
             )
             try:
