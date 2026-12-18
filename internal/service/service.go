@@ -54,6 +54,7 @@ type Service struct {
 	observerMu   sync.Mutex
 	runtimeFeeds map[string]*runtimeFeed
 	streams      map[string]activeStream
+	idle         map[string]idleClock
 }
 type activeStream struct {
 	boxID  string
@@ -181,6 +182,7 @@ func NewContext(parent context.Context, config Config, providers map[string]boxp
 	s.startRetention()
 	s.startRuntimeObservers()
 	s.startWorkloadReconciliation()
+	s.startSandboxIdle()
 	return s, nil
 }
 func (s *Service) Done() <-chan struct{} { return s.ctx.Done() }
@@ -409,6 +411,12 @@ func (s *Service) launchWithCommitContext(request context.Context, op Operation,
 					b.Box.Error = cloneError(workErr)
 				}
 				b.Box.OperationID = ""
+				if b.Box.Phase == "running" {
+					b.IdleSuspended = false
+				}
+				s.mu.Lock()
+				s.touchSandboxLocked(b, time.Now())
+				s.mu.Unlock()
 				b.Box.Version++
 				if workErr != nil && (op.Kind == "create" || op.Kind == "restore") {
 					b.Box.Phase = "failed"
@@ -1063,7 +1071,7 @@ func (s *Service) actionContextWithGeneration(ctx context.Context, client, id, a
 	return s.actionWithCheck(ctx, client, id, action, expectedGeneration, nil, requestedPorts...)
 }
 
-func (s *Service) actionWithCheck(ctx context.Context, client, id, action string, expectedGeneration *uint64, check func(*storeTx, boxRecord) error, requestedPorts ...int) (Operation, error) {
+func (s *Service) actionWithCheck(ctx context.Context, client, id, action string, expectedGeneration *uint64, check func(*storeTx, *boxRecord) error, requestedPorts ...int) (Operation, error) {
 	switch action {
 	case "suspend", "resume", "destroy", "activate":
 	default:
@@ -1087,8 +1095,11 @@ func (s *Service) actionWithCheck(ctx context.Context, client, id, action string
 		if err != nil {
 			return err
 		}
+		if action == "suspend" {
+			b.IdleSuspended = false
+		}
 		if check != nil {
-			if err := check(tx, b); err != nil {
+			if err := check(tx, &b); err != nil {
 				return err
 			}
 		}

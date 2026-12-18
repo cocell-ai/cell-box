@@ -232,6 +232,21 @@ func (c *Config) Validate() error {
 		}
 
 	}
+	for id, seconds := range c.RemoteSandboxIdleSeconds {
+		if validateResourceID(id) != nil || seconds < 60 || seconds > 86400 {
+			return fmt.Errorf("expected a valid Box ID and 60..86400 remote sandbox idle seconds")
+		}
+	}
+	for _, id := range c.RemoteSandboxProfiles {
+		if !profiles[id] {
+			return fmt.Errorf("unknown remote sandbox profile %q", id)
+		}
+		for _, p := range c.Profiles {
+			if p.ID == id && p.Provider != "resumable-k8s-pod" {
+				return fmt.Errorf("remote sandbox profile %s requires the Kubernetes provider", id)
+			}
+		}
+	}
 	return nil
 }
 

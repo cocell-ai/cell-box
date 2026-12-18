@@ -41,6 +41,7 @@ type Reconciler struct {
 	RuntimeClass           string
 	WarmPool               *WarmPool
 	RestartOnExecutionLoss bool
+	RemoteSandboxProfiles  []string
 	ports                  portWaits
 }
 
@@ -805,7 +806,7 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (traceResu
 			return again, err
 		}
 		if w.Status.Phase == "Recovering" {
-			if !r.RestartOnExecutionLoss || w.Spec.DesiredState != "Running" || w.Status.Snapshot != "" {
+			if !r.recoveryEnabled(w) || w.Spec.DesiredState != "Running" || w.Status.Snapshot != "" {
 				return r.phase(ctx, w, "Failed", "Execution lost; automatic restart cancelled by current policy or desired state")
 			}
 			if err := validate(w, r.nodeBase()); err != nil {

@@ -167,7 +167,7 @@ func (s *Service) suspendExternalHTTPService(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Service) suspendIdleHTTPService(ctx context.Context, client, id string, generation uint64, now, observedActivity time.Time) (Operation, error) {
-	return s.actionWithCheck(ctx, client, id, "suspend", &generation, func(tx *storeTx, current boxRecord) error {
+	return s.actionWithCheck(ctx, client, id, "suspend", &generation, func(tx *storeTx, current *boxRecord) error {
 		h := current.Box.HTTPService
 		if h == nil || !h.ExternalIdle {
 			return apiError("CONFLICT", "External HTTP idle management is disabled for this Box")

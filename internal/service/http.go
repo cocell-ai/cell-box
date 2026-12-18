@@ -426,10 +426,15 @@ func (s *Service) beginIOWithPolicy(client, id string, service bool) (boxRecord,
 	s.mu.Lock()
 	s.streams[key] = activeStream{boxID: id, cancel: func() {}}
 	s.mu.Unlock()
-	return b, func() { s.mu.Lock(); delete(s.streams, key); s.mu.Unlock() }, nil
+	return b, func() {
+		s.mu.Lock()
+		delete(s.streams, key)
+		s.touchSandboxLocked(b, time.Now())
+		s.mu.Unlock()
+	}, nil
 }
 func (s *Service) files(w http.ResponseWriter, r *http.Request) {
-	b, release, err := s.beginIO(clientID(r), r.PathValue("id"))
+	b, release, err := s.beginOnDemand(r.Context(), clientID(r), r.PathValue("id"), false)
 	if err != nil {
 		fail(w, err)
 		return
