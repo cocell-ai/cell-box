@@ -8,6 +8,10 @@ LOCAL_ARCH ?= $(shell go env GOARCH)
 PKGS := ./api/... ./cmd/... ./internal/... ./test/...
 SRC_DIRS := api cmd internal sdk/go integrations/traefik test
 LOCAL_PACKAGE := dist/cellbox-local-runsc-linux-$(LOCAL_ARCH).tar.gz
+AGENT_RUNTIME_ASSETS := integrations/opensandbox/project.py \
+	integrations/opensandbox/bootstrap.sh \
+	integrations/opensandbox/requirements.txt \
+	skills/cellbox/SKILL.md
 
 .PHONY: build check test vet fmt package local-package
 
@@ -23,6 +27,7 @@ build:
 	ldflags="-s -w -X $$module/internal/version.Version=$$version -X $$module/internal/version.Revision=$$revision"
 	CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false -ldflags "$$ldflags" -o "$$out/cellbox-server" ./cmd/cellbox-server
 	CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false -o "$$out/cellbox-container-agent" ./cmd/cellbox-container-agent
+	CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false -o "$$out/cellboxd" ./cmd/cellboxd
 	CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false -o "$$out/cellbox-agent-image" ./cmd/cellbox-agent-image
 	CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false -ldflags "$$ldflags" -o "$$out/cellbox-runsc-wrapper" ./cmd/cellbox-runsc-wrapper
 	cp -r charts examples images "$$out/"
@@ -42,6 +47,7 @@ build:
 	cp -r sdk/go "$$out/sdk/"
 	mkdir -p "$$out/integrations"
 	cp -r integrations/traefik "$$out/integrations/"
+	cp --parents $(AGENT_RUNTIME_ASSETS) "$$out/"
 	printf 'Release directory: %s\n' "$$out"
 
 test:
@@ -73,7 +79,8 @@ package:
 	$(MAKE) build OUT="$$staging/$$name"
 	epoch=$${SOURCE_DATE_EPOCH:-$$(git log -1 --format=%ct)}
 	mkdir -p dist
-	(cd "$$staging/$$name" && sha256sum cellbox-server cellbox-container-agent cellbox-runsc-wrapper > SHA256SUMS)
+	(cd "$$staging/$$name" && sha256sum cellbox-server cellbox-container-agent cellbox-runsc-wrapper \
+		cellboxd $(AGENT_RUNTIME_ASSETS) > SHA256SUMS)
 	tar --sort=name --mtime="@$$epoch" --owner=0 --group=0 --numeric-owner -C "$$staging" -cf - "$$name" | gzip -n > "dist/$$name.tar.gz"
 	(cd dist && sha256sum "$$name.tar.gz" > "$$name.tar.gz.sha256")
 	printf 'Package: dist/%s.tar.gz\n' "$$name"
