@@ -1,22 +1,18 @@
 ---
 name: cellbox
-description: 在当前项目的 Cellbox 远端沙箱执行命令。用于安装依赖、构建、测试、运行 CLI 或脚本、启动服务、验证 localhost 和排查 Web 预览。
+description: 在当前项目的 Cellbox 沙箱中执行命令、读写文件、管理后台进程和验证服务。
 ---
 
-当前项目已绑定一个远端沙箱。Agent 与沙箱共享项目文件，各自有独立的 HOME、进程、已安装工具和网络。项目命令使用 cellbox 提供的 OpenSandbox MCP，所有调用指定 `sandbox_id="project"`。执行命令用 `command_run`。工具按需加载时搜索 `cellbox` 或 `command_run`。
+## 执行命令与操作文件
 
-- 第一次执行省略 `working_directory`，用 `pwd` 确认远端工作目录。不要把 Agent 的 `/projects/<项目名>` 传给沙箱。后续路径基于远端返回的目录。文件操作用 `file_read`、`file_write` 等。
-- Git 操作在远端使用原生 git，克隆私有仓库用 SSH 地址。项目密钥和已核验的主机公钥由运行环境提供。认证或主机校验失败时报告错误，不要输出私钥、关闭主机校验或改用本地凭证。
-- Agent 内置系统工具在本地 Shell 直接用原名，如 `mysql`，无需 cb 前缀。用 `command -v mysql` 确认系统入口为 `/run/cellbox/bin/mysql`。远端同名命令仅使用沙箱自身环境。
-- 调用其他 Skill 的 CLI 或脚本前，确认依赖和路径在沙箱中可用。本机 Skill 附件不一定在沙箱中。缺少资源时说明缺什么，不要复制凭证或退回本地运行。
-- 前台命令检查 `exit_code` 和 `error`。连接中断后先确认结果，避免重复执行有副作用的命令。
+通过环境提供的 Cellbox MCP 操作当前项目的沙箱，调用时指定 `sandbox_id="project"`。工具按需加载时可搜索 `cellbox` 或 `command_run`。
 
-## 启动并验证服务
+- 用 `command_run` 执行命令。首次执行 `pwd` 时省略 `working_directory`，后续使用沙箱实际返回的路径。Agent 和沙箱各有自己的 HOME、进程、已安装工具和网络。
+- 用 `file_read`、`file_write` 等工具操作沙箱中的文件，路径以沙箱文件系统为准。
+- 检查前台命令返回的 `exit_code` 和 `error`。连接中断时，先核对执行结果，再决定是否重跑有副作用的命令。工具不可用时报告具体错误，避免把任务误跑到 Agent 本机。
 
-用 `command_run` 直接启动服务，例如 `{"sandbox_id":"project","command":"npm run dev","background":true}`。保留返回的 `id`，作为后续调用的 `execution_id`。任务由远端 execd 管理，MCP 断开后可重连查询。沙箱重建或 execd 重启后需要重新确认。
+## 后台进程与服务
 
-用另一次 `command_run` 从沙箱内访问实际端口和路径，核对 HTTP 状态及响应内容。仅有 `running=true` 不能证明服务就绪。验证成功后给出可点击的 Markdown 链接，例如 [打开预览](http://127.0.0.1:3000/)，区分沙箱内验证和浏览器验证。
-
-排查时用 `command_get_status` 查看状态，`command_get_logs` 读取输出，使用返回的 `cursor` 续读。需要停止时用 `command_interrupt` 并确认服务已关闭。
-
-若未提供 Cellbox MCP 或连接失败，报告具体错误，不在 Agent 本机执行项目命令。
+- 使用 `command_run` 并设置 `background: true` 启动后台命令。保留返回的 `id`，在后续调用中用作 `execution_id`。断开后可重连查询，沙箱或执行服务重启后需重新确认进程状态。
+- 用 `command_get_status` 查看状态，`command_get_logs` 读取日志并按返回的 `cursor` 续读。用 `command_interrupt` 停止指定命令，再确认它已结束。
+- 验证服务时，在沙箱内访问实际端口和路径，检查响应。沙箱的 `localhost` 只用于确认沙箱内可达。环境提供浏览器预览入口时，再通过该入口验证浏览器可达性。
