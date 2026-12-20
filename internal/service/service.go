@@ -105,9 +105,12 @@ func NewContext(parent context.Context, config Config, providers map[string]boxp
 		}
 	}
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	// Guest addresses can be reassigned after a Box is removed. Start each tool
+	// request on a fresh connection so a POST cannot use the old execution's socket.
+	toolHTTP := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: noRedirect}
 	s := &Service{objects: objects, config: config, store: store, providers: providers,
 		http:     &http.Client{Transport: &http.Transport{Proxy: nil, ResponseHeaderTimeout: 35 * time.Second}, CheckRedirect: noRedirect},
-		toolHTTP: &http.Client{Transport: &http.Transport{Proxy: nil}, CheckRedirect: noRedirect},
+		toolHTTP: toolHTTP,
 		ctx:      ctx, cancel: cancel, streams: map[string]activeStream{}}
 	if config.VolumeBackups.Enabled {
 		s.backups, err = volumebackup.New(config.VolumeBackups, config.ObjectStorage)
