@@ -48,11 +48,13 @@ func callBoxMCP(t *testing.T, handler http.Handler, client, tool string, args ma
 func TestMCPPersistentBoxesAndNamespace(t *testing.T) {
 	f := newCoreFixture(t)
 	_, existing := f.createBox(t, "")
+	fileConnections := make(chan string, 2)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/healthz":
 			w.WriteHeader(http.StatusOK)
 		case "/v1/opensandbox/files":
+			fileConnections <- r.RemoteAddr
 			writeJSON(w, http.StatusOK, guestapi.OpenSandboxFileResponse{Path: "file.txt", Content: "existing"})
 		default:
 			http.NotFound(w, r)
@@ -84,6 +86,13 @@ func TestMCPPersistentBoxesAndNamespace(t *testing.T) {
 	project := decodeResponse[sandboxInfoResponse](t, created.Result.StructuredContent)
 	if project.SandboxID != "project-box" || project.Info.ExpiresAt != nil || project.Info.OwnerKey != "owner-project" {
 		t.Fatalf("unexpected persistent Box: %+v", project)
+	}
+	file = callBoxMCP(t, handler, "client-a", "file_read", map[string]any{"sandbox_id": project.SandboxID, "path": "file.txt"})
+	if file.Result.IsError {
+		t.Fatalf("project Box file read failed: %+v", file)
+	}
+	if first, second := <-fileConnections, <-fileConnections; first == second {
+		t.Fatalf("different Boxes at the same Guest address reused the TCP connection %s", first)
 	}
 	for _, tc := range []struct {
 		client string

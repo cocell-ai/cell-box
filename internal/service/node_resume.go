@@ -22,7 +22,6 @@ func (s *Service) launchNodeResume(ctx context.Context, op Operation, b boxRecor
 		// A new execution may reuse the same guest address. Discard idle
 		// connections whose TCP state belongs to the checkpointed execution.
 		s.http.CloseIdleConnections()
-		s.toolHTTP.CloseIdleConnections()
 		metadata := map[string]string{"boxId": op.TargetID}
 		if result.ResumePath != "" {
 			metadata["resumePath"] = result.ResumePath
