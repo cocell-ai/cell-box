@@ -966,7 +966,7 @@ func (s *Service) create(ctx context.Context, client string, input createRequest
 		OwnerKey: input.OwnerKey, ProfileID: profile.ID, Phase: phase, Version: 1, Image: imageRef, Workspace: profile.Guest.Workspace,
 		Capabilities: profileCapabilities(profile), CreatedAt: time.Now().UTC()},
 		ClientID: client, Profile: profile, Staged: archiveID != "" || input.Staged, RestoreComplete: input.Staged && archiveID == "", RestoreArchiveID: archiveID, AcceptImageChange: acceptImageChange}
-	if input.openSandbox != nil {
+	if input.openSandbox != nil && input.openSandbox.TTL > 0 {
 		initial.OpenSandbox = input.openSandbox.state(profile.Guest.Command)
 	}
 	if profile.Provider == "resumable-k8s-pod" || profile.Provider == "local-runsc" {

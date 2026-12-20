@@ -221,7 +221,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/archives/{id}/content", s.archiveContent)
 	mux.HandleFunc("DELETE /v1/archives/{id}", s.deleteArchive)
 	api := s.scopeClient(mux)
-	mcpHandler := s.scopeClient(s.newMCPHandler(mux))
+	mcpHandler := s.scopeClient(s.newMCPHandler())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-s.ctx.Done():

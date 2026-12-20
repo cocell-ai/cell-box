@@ -26,6 +26,8 @@ type openSandboxState struct {
 }
 
 type openSandboxCreateInput struct {
+	ID         string
+	ProfileID  string
 	Image      string
 	TTL        time.Duration
 	Env        map[string]string
@@ -110,9 +112,13 @@ func (s *Service) createOpenSandbox(ctx context.Context, client string, in openS
 	if in.TTL <= 0 {
 		return Operation{}, apiError("INVALID_REQUEST", "Sandbox lifetime must be positive")
 	}
-	id := randomID("box-")
+	id := in.ID
+	if id == "" {
+		id = randomID("box-")
+	}
 	return s.create(ctx, client, createRequest{
 		ID:          id,
+		ProfileID:   in.ProfileID,
 		Image:       in.Image,
 		OwnerKey:    "opensandbox-" + id,
 		openSandbox: &in,
@@ -138,6 +144,9 @@ func (s *Service) renewOpenSandboxUntil(ctx context.Context, client, id string, 
 		now := time.Now()
 		if !expires.After(now) {
 			return apiError("INVALID_REQUEST", "Sandbox expiration must be in the future")
+		}
+		if box.OpenSandbox == nil {
+			return apiError("UNSUPPORTED_CAPABILITY", "Persistent Box has no expiration to renew")
 		}
 		if !box.activeOpenSandbox(now) {
 			return apiError("NOT_FOUND", "Sandbox not found")
@@ -268,7 +277,8 @@ func (s *Service) openSandboxRecord(client, id string) (boxRecord, error) {
 	if err != nil {
 		return boxRecord{}, err
 	}
-	if !box.activeOpenSandbox(time.Now()) {
+	if box.Box.Phase == "deleted" || box.Box.Phase == "deleting" ||
+		box.OpenSandbox != nil && !box.activeOpenSandbox(time.Now()) {
 		return boxRecord{}, apiError("NOT_FOUND", "Sandbox not found")
 	}
 	return box, nil

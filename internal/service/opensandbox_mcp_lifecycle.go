@@ -27,9 +27,12 @@ type sandboxNetworkPolicy struct {
 
 type sandboxCreateArgs struct {
 	Image                        string                `json:"image"`
+	ID                           string                `json:"id,omitempty" jsonschema:"Optional Cellbox Box ID"`
+	ProfileID                    string                `json:"profile_id,omitempty" jsonschema:"Optional configured runtime profile"`
+	OwnerKey                     *string               `json:"owner_key,omitempty" jsonschema:"Set for a persistent project Box and omit timeout_seconds"`
 	AuthUsername                 *string               `json:"auth_username,omitempty"`
 	AuthPassword                 *string               `json:"auth_password,omitempty"`
-	TimeoutSeconds               *float64              `json:"timeout_seconds,omitempty"`
+	TimeoutSeconds               *float64              `json:"timeout_seconds,omitempty" jsonschema:"Temporary lifetime in seconds, default 600. Omit for persistent project Boxes."`
 	ReadyTimeoutSeconds          *float64              `json:"ready_timeout_seconds,omitempty"`
 	HealthCheckPollingIntervalMS *int                  `json:"health_check_polling_interval_ms,omitempty"`
 	SkipHealthCheck              bool                  `json:"skip_health_check,omitempty"`
@@ -58,6 +61,7 @@ type sandboxRenewArgs struct {
 }
 
 type sandboxFilter struct {
+	OwnerKey *string            `json:"owner_key,omitempty" jsonschema:"Exact Cellbox project owner key"`
 	States   []string           `json:"states,omitempty"`
 	Metadata *map[string]string `json:"metadata,omitempty"`
 	Page     *int               `json:"page,omitempty"`
@@ -81,17 +85,20 @@ type sandboxImage struct {
 }
 
 type sandboxInfoResult struct {
-	ID         string             `json:"id"`
-	Status     sandboxStatus      `json:"status"`
-	Entrypoint []string           `json:"entrypoint"`
-	ExpiresAt  time.Time          `json:"expires_at"`
-	CreatedAt  time.Time          `json:"created_at"`
-	Image      sandboxImage       `json:"image"`
-	SnapshotID *string            `json:"snapshot_id"`
-	Platform   *struct{}          `json:"platform"`
-	Allocation *struct{}          `json:"allocation"`
-	Metadata   *map[string]string `json:"metadata"`
-	Extensions *map[string]string `json:"extensions"`
+	ID           string             `json:"id"`
+	Status       sandboxStatus      `json:"status"`
+	Entrypoint   []string           `json:"entrypoint"`
+	ExpiresAt    *time.Time         `json:"expires_at"`
+	OwnerKey     string             `json:"owner_key"`
+	Workspace    string             `json:"workspace"`
+	HomeVolumeID string             `json:"home_volume_id,omitempty"`
+	CreatedAt    time.Time          `json:"created_at"`
+	Image        sandboxImage       `json:"image"`
+	SnapshotID   *string            `json:"snapshot_id"`
+	Platform     *struct{}          `json:"platform"`
+	Allocation   *struct{}          `json:"allocation"`
+	Metadata     *map[string]string `json:"metadata"`
+	Extensions   *map[string]string `json:"extensions"`
 }
 
 type sandboxInfoResponse struct {
@@ -121,11 +128,19 @@ type sandboxRenewResponse struct {
 }
 
 func sandboxMCPInfo(b boxRecord) sandboxInfoResult {
-	image := b.OpenSandbox.Image
-	if image == "" {
-		image = b.Box.Image
+	image := b.Box.Image
+	entrypoint := slices.Clone(b.Profile.Guest.Command)
+	var expires *time.Time
+	var metadata, extensions *map[string]string
+	if b.OpenSandbox != nil {
+		if b.OpenSandbox.Image != "" {
+			image = b.OpenSandbox.Image
+		}
+		entrypoint = slices.Clone(b.OpenSandbox.Entrypoint)
+		expires = &b.OpenSandbox.ExpiresAt
+		metadata = sandboxOptionalMap(b.OpenSandbox.Metadata)
+		extensions = sandboxOptionalMap(b.OpenSandbox.Extensions)
 	}
-	entrypoint := slices.Clone(b.OpenSandbox.Entrypoint)
 	if entrypoint == nil {
 		entrypoint = []string{}
 	}
@@ -153,9 +168,9 @@ func sandboxMCPInfo(b boxRecord) sandboxInfoResult {
 	}
 	return sandboxInfoResult{
 		ID: b.Box.ID, Status: status, Entrypoint: entrypoint,
-		ExpiresAt: b.OpenSandbox.ExpiresAt, CreatedAt: b.Box.CreatedAt,
-		Image: sandboxImage{Image: image}, Metadata: sandboxOptionalMap(b.OpenSandbox.Metadata),
-		Extensions: sandboxOptionalMap(b.OpenSandbox.Extensions),
+		ExpiresAt: expires, CreatedAt: b.Box.CreatedAt, OwnerKey: b.Box.OwnerKey,
+		Workspace: b.Box.Workspace, HomeVolumeID: b.Box.HomeVolumeID,
+		Image: sandboxImage{Image: image}, Metadata: metadata, Extensions: extensions,
 	}
 }
 
@@ -249,11 +264,18 @@ func (s *Service) sandboxList(ctx context.Context, client string, filter *sandbo
 	if page < 1 || size < 1 || size > 200 || page > math.MaxInt/size {
 		return sandboxListResponse{}, errors.New("page must be positive and page_size must be 1..200")
 	}
-	where := "kind='boxes' AND client_id=? AND json_type(record,'$.openSandbox')='object'" +
-		" AND coalesce(json_extract(record,'$.openSandbox.expiring'), 0)=0" +
-		" AND julianday(json_extract(record,'$.openSandbox.expiresAt')) > julianday(?)" +
-		" AND json_extract(record,'$.box.phase') NOT IN ('deleted','deleting')"
+	where := "kind='boxes' AND client_id=? AND json_extract(record,'$.box.phase') NOT IN ('deleted','deleting')" +
+		" AND (coalesce(json_type(record,'$.openSandbox'),'')!='object' OR (" +
+		" coalesce(json_extract(record,'$.openSandbox.expiring'),0)=0" +
+		" AND julianday(json_extract(record,'$.openSandbox.expiresAt')) > julianday(?)))"
 	args := []any{client, time.Now().UTC().Format(time.RFC3339Nano)}
+	if filter.OwnerKey != nil {
+		if *filter.OwnerKey == "" || len(*filter.OwnerKey) > 256 {
+			return sandboxListResponse{}, apiError("INVALID_REQUEST", "owner_key must contain 1..256 bytes")
+		}
+		where += " AND json_extract(record,'$.box.ownerKey')=?"
+		args = append(args, *filter.OwnerKey)
+	}
 	if len(filter.States) > 0 {
 		var phases []string
 		for _, state := range filter.States {
@@ -331,11 +353,40 @@ func sandboxInputSchema[T any](defaults map[string]string) *jsonschema.Schema {
 	return schema
 }
 
+func (s *Service) createMCPSandbox(ctx context.Context, client string, in sandboxCreateArgs) (Operation, error) {
+	options := openSandboxCreateInput{
+		ID: in.ID, ProfileID: in.ProfileID, Image: in.Image, Env: sandboxMap(in.Env),
+		Metadata: sandboxMap(in.Metadata), Resource: sandboxMap(in.Resource),
+		Extensions: sandboxMap(in.Extensions), Entrypoint: in.Entrypoint,
+	}
+	if in.OwnerKey != nil {
+		if in.TimeoutSeconds != nil || len(options.Metadata) != 0 || len(options.Extensions) != 0 {
+			return Operation{}, apiError("INVALID_REQUEST", "Persistent Box creation with owner_key requires omitting timeout_seconds, metadata and extensions")
+		}
+		return s.create(ctx, client, createRequest{
+			ID: in.ID, ProfileID: in.ProfileID, Image: in.Image, OwnerKey: *in.OwnerKey, openSandbox: &options,
+		}, "", false)
+	}
+	lifetime := 600.0
+	if in.TimeoutSeconds != nil {
+		lifetime = *in.TimeoutSeconds
+	}
+	var err error
+	options.TTL, err = sandboxDuration(lifetime, "timeout_seconds")
+	if err != nil {
+		return Operation{}, err
+	}
+	if len(options.Entrypoint) == 0 {
+		options.Entrypoint = []string{"tail", "-f", "/dev/null"}
+	}
+	return s.createOpenSandbox(ctx, client, options)
+}
+
 func (s *Service) registerOpenSandboxLifecycleTools(server *mcp.Server) {
 	mcp.AddTool(server, &mcp.Tool{
-		Name: "sandbox_create", Description: "Create a sandbox from an OCI image.",
+		Name: "sandbox_create", Description: "Create a sandbox from an OCI image. Supply owner_key and omit timeout_seconds for a persistent project Box.",
 		InputSchema: sandboxInputSchema[sandboxCreateArgs](map[string]string{
-			"timeout_seconds": "600", "ready_timeout_seconds": "30",
+			"ready_timeout_seconds":            "30",
 			"health_check_polling_interval_ms": "200", "skip_health_check": "false",
 			"auth_username": "null", "auth_password": "null",
 			"env": "null", "metadata": "null", "resource": "null", "network_policy": "null",
@@ -357,26 +408,11 @@ func (s *Service) registerOpenSandboxLifecycleTools(server *mcp.Server) {
 			if in.NetworkPolicy != nil {
 				return nil, out, errors.New("sandbox network policies are not supported by this deployment")
 			}
-			lifetime := 600.0
-			if in.TimeoutSeconds != nil {
-				lifetime = *in.TimeoutSeconds
-			}
-			ttl, err := sandboxDuration(lifetime, "timeout_seconds")
-			if err != nil {
-				return nil, out, err
-			}
 			readyTimeout, err := sandboxReadyOptions(in.ReadyTimeoutSeconds, in.HealthCheckPollingIntervalMS)
 			if err != nil {
 				return nil, out, err
 			}
-			entrypoint := in.Entrypoint
-			if len(entrypoint) == 0 {
-				entrypoint = []string{"tail", "-f", "/dev/null"}
-			}
-			op, err := s.createOpenSandbox(ctx, client, openSandboxCreateInput{
-				Image: in.Image, TTL: ttl, Env: sandboxMap(in.Env), Metadata: sandboxMap(in.Metadata),
-				Resource: sandboxMap(in.Resource), Extensions: sandboxMap(in.Extensions), Entrypoint: entrypoint,
-			})
+			op, err := s.createMCPSandbox(ctx, client, in)
 			if err != nil {
 				return nil, out, err
 			}
@@ -387,6 +423,9 @@ func (s *Service) registerOpenSandboxLifecycleTools(server *mcp.Server) {
 				b, err = s.waitSandboxReady(ctx, client, op.TargetID, readyTimeout)
 			}
 			if err != nil {
+				if in.OwnerKey != nil {
+					return nil, out, fmt.Errorf("Box %s was admitted; inspect it before retrying: %w", op.TargetID, err)
+				}
 				// Accepted creates outlive the request. Persist termination on
 				// failures so a timed-out call does not leak a sandbox.
 				cleanup, cancel := context.WithTimeout(s.ctx, 5*time.Second)
@@ -438,7 +477,7 @@ func (s *Service) registerOpenSandboxLifecycleTools(server *mcp.Server) {
 			}
 			return nil, sandboxMCPInfo(b), nil
 		})
-	mcp.AddTool(server, &mcp.Tool{Name: "sandbox_list", Description: "List sandboxes, with optional metadata and state filters."},
+	mcp.AddTool(server, &mcp.Tool{Name: "sandbox_list", Description: "List sandboxes, with optional owner_key, metadata and state filters."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in sandboxListArgs) (*mcp.CallToolResult, sandboxListResponse, error) {
 			client, err := s.openSandboxMCPClient(req)
 			if err != nil {
@@ -466,7 +505,15 @@ func (s *Service) registerOpenSandboxLifecycleTools(server *mcp.Server) {
 			if err != nil {
 				return nil, sandboxStatusResponse{}, err
 			}
-			_, err = s.markOpenSandboxDeleting(ctx, client, in.SandboxID, time.Now(), true)
+			box, err := s.openSandboxRecord(client, in.SandboxID)
+			if err != nil {
+				return nil, sandboxStatusResponse{}, err
+			}
+			if box.OpenSandbox == nil {
+				_, err = s.actionContextWithGeneration(ctx, client, in.SandboxID, "destroy", &box.Box.Generation)
+			} else {
+				_, err = s.markOpenSandboxDeleting(ctx, client, in.SandboxID, time.Now(), true)
+			}
 			if err != nil {
 				return nil, sandboxStatusResponse{}, err
 			}
