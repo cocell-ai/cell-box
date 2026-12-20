@@ -32,6 +32,8 @@ func mainErr() error {
 		return guest.ServeWorker(os.Stdin)
 	case "__child":
 		return guest.RunChild(os.Args[2:])
+	case "__opensandbox_file_worker":
+		return guest.RunOpenSandboxFileWorker(os.Stdin, os.Stdout)
 	case "serve":
 		fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 		encoded := fs.String("config-base64", "", "base64 JSON guest config")

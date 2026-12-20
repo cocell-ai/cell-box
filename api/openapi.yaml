@@ -778,6 +778,10 @@ paths:
         style: form
         explode: true
       - in: query
+        name: ownerKey
+        description: Match the exact owner key before pagination.
+        schema: {type: string, minLength: 1, maxLength: 256}
+      - in: query
         name: image
         description: Filter by the immutable source image recorded on the Box.
         schema: {type: string}

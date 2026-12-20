@@ -61,10 +61,22 @@ client
 ## Getting started
 
 1. **Prepare the node.** Install the gVisor build, the Cellbox runsc wrapper and a containerd handler: [Node installation](docs/node-installation.md).
-2. **Deploy.** Build the server image, configure `values.yaml` and install the Helm chart: [Deployment](docs/deployment.md).
+2. **Deploy.** Download a Cellbox release, configure `values.yaml` with its server image digest and install the bundled Helm chart: [Deployment](docs/deployment.md).
 3. **Try it.** Submit an image and owner key to `POST /v1/boxes`, then inspect the operation and run a command. See the [REST contract](api/openapi.yaml).
 
 No cluster? The [local quick start](docs/local-quickstart.md) runs Cellbox on one Linux host with the `local-runsc` provider. It has no warm pool, so the resume figure above does not apply to it.
+
+## OpenSandbox MCP tools
+
+Connect a Streamable HTTP MCP client directly to the Cellbox Server's `/mcp`. The same endpoint exposes the native Cellbox tools and 18 tools based on the OpenSandbox 1.3.1 MCP contract:
+
+- Sandbox management uses `sandbox_create`, `sandbox_connect`, `sandbox_get_info`, `sandbox_list`, `sandbox_renew`, and `sandbox_kill`.
+- Command execution uses `command_run`, `command_get_status`, `command_get_logs`, and `command_interrupt`.
+- Files and directories use `file_read`, `file_write`, `file_delete`, `file_search`, `file_create_directories`, `file_delete_directories`, `file_move`, and `file_replace_contents`.
+
+Use a compatibility sandbox ID from `sandbox_create` in the same client namespace for these calls. Its TTL persists across server restarts, and termination collects its HOME after the runtime is destroyed. Normal Cellbox Boxes use the native tools and keep their independent HOME until explicitly deleted. Compatibility commands and file operations run within the Box under the Guest Agent identity. Command status and log cursors belong to that Guest process.
+
+Compatibility creation uses configured registry credentials and limits. Per-request registry credentials and OpenSandbox network policy are unsupported.
 
 ## Documentation
 

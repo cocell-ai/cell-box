@@ -58,6 +58,10 @@ jobs:
       - name: Build and verify the Linux release package
         run: |
           make package PACKAGE_NAME=cellbox-linux-amd64
+          make local-package LOCAL_ARCH=amd64
+          (cd dist && sha256sum --check cellbox-local-runsc-linux-amd64.tar.gz.sha256)
+          tar -xzf dist/cellbox-local-runsc-linux-amd64.tar.gz -C "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP/cellbox-local-runsc" && sha256sum --check SHA256SUMS)
           (cd dist && sha256sum --check cellbox-linux-amd64.tar.gz.sha256)
           mkdir "$RUNNER_TEMP/cellbox-release"
           tar -xzf dist/cellbox-linux-amd64.tar.gz --strip-components=1 -C "$RUNNER_TEMP/cellbox-release"
@@ -71,19 +75,25 @@ jobs:
           path: |
             dist/cellbox-linux-amd64.tar.gz
             dist/cellbox-linux-amd64.tar.gz.sha256
+            dist/cellbox-local-runsc-linux-amd64.tar.gz
+            dist/cellbox-local-runsc-linux-amd64.tar.gz.sha256
           if-no-files-found: error
       - name: Publish the release package
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="cellbox-$GITHUB_SHA"
-          if assets=$(gh release view "$tag" --json assets --jq '.assets[].name'); then
-            grep -Fxq cellbox-linux-amd64.tar.gz <<< "$assets"
-            grep -Fxq cellbox-linux-amd64.tar.gz.sha256 <<< "$assets"
-          else
-            gh release create "$tag" dist/cellbox-linux-amd64.tar.gz dist/cellbox-linux-amd64.tar.gz.sha256 \
-              --target "$GITHUB_SHA" --title "Cellbox ${GITHUB_SHA:0:12}" --generate-notes --latest=false
+          if ! assets=$(gh release view "$tag" --json assets --jq '.assets[].name'); then
+            gh release create "$tag" --target "$GITHUB_SHA" --title "Cellbox ${GITHUB_SHA:0:12}" --generate-notes --latest=false
+            assets=
           fi
+          for archive in cellbox-linux-amd64.tar.gz cellbox-local-runsc-linux-amd64.tar.gz; do
+            for file in "$archive" "$archive.sha256"; do
+              if ! grep -Fxq "$file" <<< "$assets"; then
+                gh release upload "$tag" "dist/$file"
+              fi
+            done
+          done
 
           master_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq '.object.sha')
           if [[ "$master_sha" == "$GITHUB_SHA" ]]; then

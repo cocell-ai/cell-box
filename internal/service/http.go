@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/cocell-ai/cell-box/internal/guestapi"
 	"io"
 	"net/http"
 	"net/url"
@@ -13,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cocell-ai/cell-box/internal/guestapi"
 )
 
 type clientContextKey struct{}
@@ -21,14 +22,21 @@ func clientID(r *http.Request) string {
 	value, _ := r.Context().Value(clientContextKey{}).(string)
 	return value
 }
+func (s *Service) clientNamespace(id string) (string, error) {
+	if id == "" {
+		id = s.config.ClientID
+	}
+	if !validName.MatchString(id) {
+		return "", apiError("INVALID_REQUEST", "Invalid client namespace")
+	}
+	return id, nil
+}
+
 func (s *Service) scopeClient(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := r.Header.Get("X-Cellbox-Client-ID")
-		if id == "" {
-			id = s.config.ClientID
-		}
-		if !validName.MatchString(id) {
-			fail(w, apiError("INVALID_REQUEST", "Invalid client namespace"))
+		id, err := s.clientNamespace(r.Header.Get("X-Cellbox-Client-ID"))
+		if err != nil {
+			fail(w, err)
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), clientContextKey{}, id)))
@@ -392,7 +400,7 @@ func (s *Service) beginIO(client, id string) (boxRecord, func(), error) {
 	return s.beginIOWithPolicy(client, id, false)
 }
 
-func (s *Service) beginIOWithPolicy(client, id string, service bool) (boxRecord, func(), error) {
+func (s *Service) beginIOWithPolicy(client, id string, service bool, cancellations ...context.CancelFunc) (boxRecord, func(), error) {
 	// Share admission with lifecycle acceptance, including its durable commit.
 	// Never hold the stream mutex while waiting for the metadata store: writers
 	// inspect streams while holding the store lock.
@@ -402,6 +410,9 @@ func (s *Service) beginIOWithPolicy(client, id string, service bool) (boxRecord,
 	b, err := s.box(client, id)
 	if err != nil {
 		return b, nil, err
+	}
+	if b.OpenSandbox != nil && (b.OpenSandbox.Expiring || !b.OpenSandbox.ExpiresAt.After(time.Now())) {
+		return b, nil, apiError("NOT_FOUND", "Sandbox has expired")
 	}
 	if b.Box.OperationID != "" {
 		op, err := s.store.Operation(client, b.Box.OperationID)
@@ -416,7 +427,11 @@ func (s *Service) beginIOWithPolicy(client, id string, service bool) (boxRecord,
 		return b, nil, apiError("CONFLICT", "Box is not ready")
 	}
 	s.mu.Lock()
-	s.streams[key] = activeStream{boxID: id, cancel: func() {}}
+	cancel := context.CancelFunc(func() {})
+	if len(cancellations) != 0 && cancellations[0] != nil {
+		cancel = cancellations[0]
+	}
+	s.streams[key] = activeStream{boxID: id, cancel: cancel}
 	s.mu.Unlock()
 	return b, func() {
 		s.mu.Lock()

@@ -124,6 +124,7 @@ type Box struct {
 	CreatedAt    time.Time    `json:"createdAt"`
 }
 type boxRecord struct {
+	OpenSandbox          *openSandboxState  `json:"openSandbox,omitempty"`
 	IdleSuspended        bool               `json:"idleSuspended,omitempty"`
 	GuestIdentity        string             `json:"guestIdentity,omitempty"`
 	VolumeMounts         []api.VolumeMount  `json:"volumeMounts,omitempty"`
