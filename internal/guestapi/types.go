@@ -92,10 +92,6 @@ type Config struct {
 	CommandDir string            `json:"commandDir,omitempty"`
 	Env        map[string]string `json:"env,omitempty"`
 	Tools      []Tool            `json:"tools,omitempty"`
-	// HarnessRevision is the initial template pin. Hot-switch profiles can select
-	// a control-plane-published active revision independently.
-	HarnessRevision   string `json:"harnessRevision,omitempty"`
-	WorkloadHotSwitch bool   `json:"workloadHotSwitch,omitempty"`
 
 	// CredentialSources maps slots to trusted files. {boxId} is resolved only
 	// after the control plane binds this guest, including warm guests.

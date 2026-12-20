@@ -1,11 +1,10 @@
 #!/bin/bash
-# Against an API with BuildKit enabled. SOURCE_IMAGE must contain sh and sleep.
+# SOURCE_IMAGE starts a process that writes image-import-ok to imported-proof.txt in the workspace.
 set -euo pipefail
 [[ $# == 3 ]] || { echo "Usage: $0 API_URL PROFILE_ID SOURCE_IMAGE" >&2; exit 2; }
 uv run python - "$@" <<'PY'
 import json
 import os
-import shlex
 import sys
 import time
 import urllib.error
@@ -16,7 +15,7 @@ base, profile, source = sys.argv[1:]
 base = base.rstrip('/')
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 boxes, archives = [], []
-template_id = revision_id = None
+volumes = set()
 
 def call(method, path, data=None):
     headers = {}
@@ -51,33 +50,22 @@ def wait(op):
 def create(path, body):
     op = call('POST', path, body)
     boxes.append(op['targetId'])
-    return wait(op)['targetId']
+    box_id = wait(op)['targetId']
+    record = call('GET', '/v1/boxes/' + box_id)
+    if record.get('homeVolumeId'):
+        volumes.add(record['homeVolumeId'])
+    volumes.update(m['volumeId'] for m in record.get('mounts', []) if m.get('volumeId'))
+    return box_id
 
 try:
     configured = next(p for p in call('GET', '/v1/profiles') if p['id'] == profile)
     workspace = configured['workspace']
-    workload = 'printf "%s" "$IMPORT_MESSAGE" > imported-proof.txt; while true; do sleep 1; done'
-    run = 'docker run --rm -e IMPORT_MESSAGE=image-import-ok -w ' + shlex.quote(workspace) + ' -p 127.0.0.1:18080:8080 '
-    run += shlex.quote(source) + ' sh -c ' + shlex.quote(workload)
-    build_command = 'mkdir -p /opt/product && printf "%s" "platform-build-ok" > /opt/product/cellbox-build-proof.txt'
-    template = call('POST', '/v1/templates', {'name': 'image-import-e2e-' + str(uuid.uuid4()), 'description': 'e2e image import and revision build'})
-    template_id = template['id']
-    build = call('POST', f'/v1/templates/{template_id}/revisions', {
-        'userVersion': 'v1', 'baseImage': source, 'profileId': profile,
-        'runCommand': run, 'buildCommand': build_command,
-    })
-    build = wait(build)
-    revision_id = build['result']['revisionId']
-    revision = call('GET', '/v1/template-revisions/' + revision_id)
-    assert '@sha256:' in revision['resolvedBaseImage'] and '@sha256:' in revision['image']
-    assert revision['baseImage'] == source and revision['buildCommand'] == build_command
-    assert revision['version'] == 'v1-r1' and revision['profileId'] == profile
-    logs = call('GET', f"/v1/operations/{build['id']}/logs?offset=0&limit=65536")
-    assert 'Published image:' in logs['text'] and logs['eof']
-    print('PASS: source tag resolved, BuildKit published immutable revision, build logs retained', flush=True)
-
-    box_id = create('/v1/boxes', {'revisionId': revision_id, 'ownerKey': 'template-archive-e2e-' + str(uuid.uuid4())})
+    box_id = create('/v1/boxes', {'image': source, 'profileId': profile, 'ownerKey': 'image-archive-e2e-' + str(uuid.uuid4())})
     box = call('GET', '/v1/boxes/' + box_id)
+    assert '@sha256:' in box['image'] and box['profileId'] == profile
+    source_digest = box['image']
+    print('PASS: source image resolved and Box created', flush=True)
+
     if box['capabilities']['archives'] != 'stopped-workspace' or box['capabilities']['suspend'] != 'same-node-checkpoint':
         raise RuntimeError('archive E2E requires a persistent-HOME Kubernetes profile with checkpoint support')
     for _ in range(30):
@@ -90,14 +78,10 @@ try:
     else:
         raise RuntimeError('Imported startup command did not create its proof file')
     box = call('GET', '/v1/boxes/' + box_id)
-    assert box['image'] == revision['image'] and box['revisionId'] == revision_id
+    assert box['image'] == source_digest
     execution = wait(call('POST', f'/v1/boxes/{box_id}/execs', {'argv': ['/bin/cat', workspace + '/imported-proof.txt'], 'expectedGeneration': box['generation']}))
     result = call('GET', '/v1/execs/' + execution['result']['execId'])['result']
     assert result['exitCode'] == 0 and result['stdout'] == 'image-import-ok'
-    built_proof = wait(call('POST', f'/v1/boxes/{box_id}/execs', {'argv': ['/bin/cat', '/opt/product/cellbox-build-proof.txt'], 'expectedGeneration': box['generation']}))
-    result = call('GET', '/v1/execs/' + built_proof['result']['execId'])['result']
-    assert result['exitCode'] == 0 and result['stdout'] == 'platform-build-ok'
-    print('PASS: buildCommand packaged platform content into the imported image', flush=True)
     print('PASS: imported command runs; exec and file APIs work', flush=True)
 
     if box['capabilities']['suspend'] == 'same-node-checkpoint':
@@ -113,21 +97,21 @@ try:
     # Free the source's resources so restoration also works on a small test node.
     wait(call('POST', f'/v1/boxes/{box_id}:destroy'))
     boxes.remove(box_id)
-    restored_id = create('/v1/boxes:restore', {'revisionId': revision_id, 'ownerKey': 'image-import-restore-' + str(uuid.uuid4()), 'archiveId': archive})
+    restored_id = create('/v1/boxes:restore', {'ownerKey': 'image-import-restore-' + str(uuid.uuid4()), 'archiveId': archive})
     restored = call('GET', '/v1/boxes/' + restored_id)
-    assert restored['phase'] == 'staged' and restored['image'] == revision['image']
-    assert restored['revisionId'] == revision_id
+    assert restored['phase'] == 'staged' and restored['image'] == source_digest
     assert call('GET', f'/v1/boxes/{restored_id}/files?path=imported-proof.txt') == b'image-import-ok'
     wait(call('POST', f'/v1/boxes/{restored_id}:activate'))
     restored = call('GET', '/v1/boxes/' + restored_id)
-    built_proof = wait(call('POST', f'/v1/boxes/{restored_id}/execs', {'argv': ['/bin/cat', '/opt/product/cellbox-build-proof.txt'], 'expectedGeneration': restored['generation']}))
-    result = call('GET', '/v1/execs/' + built_proof['result']['execId'])['result']
-    assert result['exitCode'] == 0 and result['stdout'] == 'platform-build-ok'
     print('PASS: archive restore reuses imported image and activation succeeds', flush=True)
 finally:
     failed = False
     for box_id in reversed(boxes):
         try:
+            record = call('GET', '/v1/boxes/' + box_id)
+            if record.get('homeVolumeId'):
+                volumes.add(record['homeVolumeId'])
+            volumes.update(m['volumeId'] for m in record.get('mounts', []) if m.get('volumeId'))
             wait(call('POST', f'/v1/boxes/{box_id}:destroy'))
         except Exception as error:
             failed = True
@@ -138,15 +122,15 @@ finally:
         except Exception as error:
             failed = True
             print(f'Could not delete test archive {archive}: {error}', file=sys.stderr)
-    if template_id and not revision_id:
+    for volume_id in sorted(volumes):
         try:
-            call('DELETE', '/v1/templates/' + template_id)
+            volume = call('GET', '/v1/volumes/' + volume_id)
+            if volume['phase'] != 'deleted':
+                wait(call('DELETE', '/v1/volumes/' + volume_id))
         except Exception as error:
             failed = True
-            print(f'Could not delete empty test template {template_id}: {error}', file=sys.stderr)
+            print(f'Could not delete test volume {volume_id}: {error}', file=sys.stderr)
     if failed:
         raise RuntimeError('Test resource cleanup incomplete; inspect the IDs above')
-if template_id:
-    print(f'Preserved template {template_id} and revision {revision_id}; phase one does not delete built revisions', flush=True)
-print('PASS: template build and archive E2E completed; test sandboxes and archives removed')
+print('PASS: image Box and archive E2E completed; test sandboxes and archives removed')
 PY

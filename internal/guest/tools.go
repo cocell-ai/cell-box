@@ -5,13 +5,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -151,8 +148,8 @@ func (s *Server) runTool(ctx context.Context, t compiledTool, req guestapi.ToolR
 	if err := validateToolArgs(t, req.Args); err != nil {
 		return result, err
 	}
-	executable, err := s.toolExecutable(t.spec)
-	if err != nil {
+	executable := t.spec.Executable
+	if err := checkImmutable(executable, true); err != nil {
 		return result, err
 	}
 	if t.spec.WorkspaceWrite {
@@ -245,15 +242,8 @@ func chownWorkspaceTree(root string, owner guestapi.Identity) error {
 }
 
 func startWorkload(self string, c guestapi.Config) (*os.Process, error) {
-	proc, _, err := startWorkloadWithWait(self, c)
+	proc, _, err := spawnWorkload(self, c)
 	return proc, err
-}
-
-func startWorkloadWithWait(self string, c guestapi.Config) (*os.Process, <-chan struct{}, error) {
-	if err := setupWorkload(self, c); err != nil {
-		return nil, nil, err
-	}
-	return spawnWorkload(self, c)
 }
 
 func spawnWorkload(self string, c guestapi.Config) (*os.Process, <-chan struct{}, error) {
@@ -273,137 +263,6 @@ func spawnWorkload(self string, c guestapi.Config) (*os.Process, <-chan struct{}
 		return nil, nil, err
 	}
 	return cmd.Process, trackWorkload(cmd), nil
-}
-
-type peerListener struct {
-	*net.UnixListener
-	uid uint32
-}
-
-func (l peerListener) Accept() (net.Conn, error) {
-	for {
-		c, err := l.AcceptUnix()
-		if err != nil {
-			return nil, err
-		}
-		var cred *unix.Ucred
-		rc, err := c.SyscallConn()
-		if err == nil {
-			err = rc.Control(func(fd uintptr) { cred, err = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED) })
-		}
-		if err == nil && cred != nil && cred.Uid == l.uid {
-			return c, nil
-		}
-		c.Close()
-	}
-}
-
-type localToolKey struct{}
-
-func localToolRequest(r *http.Request) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), localToolKey{}, true))
-}
-
-func (s *Server) startToolSocket() error {
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/tools/{id}", func(w http.ResponseWriter, r *http.Request) { s.toolHandler(w, localToolRequest(r)) })
-	return serveToolSocket(s.cfg, mux)
-}
-
-func serveToolSocket(cfg guestapi.Config, handler *http.ServeMux) error {
-	agent := cfg.Agent
-	// Only the UID-checked socket exposes discovery. Recheck the current
-	// policy against the mounted snapshot, just as runTool does.
-	handler.HandleFunc("GET /v1/tools", func(w http.ResponseWriter, r *http.Request) {
-		ids := []string{}
-		if cfg.ToolSubject != nil {
-			_, allowed, err := guestapi.ResolveToolRoles(guestapi.ToolPolicyDir, *cfg.ToolSubject, false)
-			if err != nil {
-				http.Error(w, "tool policy unavailable", http.StatusServiceUnavailable)
-				return
-			}
-			for id, h := range cfg.ToolHomes {
-				if allowed.Allows(h) {
-					ids = append(ids, id)
-				}
-			}
-			sort.Strings(ids)
-		}
-		writeJSON(w, http.StatusOK, ids)
-	})
-	l, err := listenToolSocket("unix", toolSocket, agent.UID)
-	if err != nil {
-		return err
-	}
-	go func() {
-		_ = (&http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}).Serve(l)
-	}()
-	return nil
-}
-
-func listenToolSocket(network, path string, uid uint32) (peerListener, error) {
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return peerListener{}, err
-	}
-	l, err := net.ListenUnix(network, &net.UnixAddr{Name: path, Net: network})
-	if err != nil {
-		return peerListener{}, err
-	}
-	if err := os.Chmod(path, 0600); err != nil {
-		l.Close()
-		return peerListener{}, err
-	}
-	if err := os.Chown(path, int(uid), -1); err != nil {
-		l.Close()
-		return peerListener{}, err
-	}
-	return peerListener{l, uid}, nil
-}
-
-func ListSystemTools() ([]string, error) {
-	client := &http.Client{Transport: unixTransport(toolSocket), Timeout: 5 * time.Second}
-	defer client.CloseIdleConnections()
-	resp, err := client.Get("http://unix/v1/tools")
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("cannot list system tools: %s", resp.Status)
-	}
-	var ids []string
-	if err := json.NewDecoder(resp.Body).Decode(&ids); err != nil {
-		return nil, err
-	}
-	return ids, nil
-}
-
-// ToolClient is used only from an agent process, through the peer-credential
-// checked Unix socket. It never accepts an executable path or environment.
-func ToolClient(id string, args []string) (guestapi.ExecResult, error) {
-	if !namePattern.MatchString(id) && !guestapi.ValidToolName(id) {
-		return guestapi.ExecResult{}, errors.New("invalid tool ID")
-	}
-	body, err := json.Marshal(guestapi.ToolRequest{Args: args})
-	if err != nil {
-		return guestapi.ExecResult{}, err
-	}
-	client := &http.Client{Transport: unixTransport(toolSocket)}
-	defer client.CloseIdleConnections()
-	resp, err := client.Post("http://unix/v1/tools/"+id, "application/json", bytes.NewReader(body))
-	if err != nil {
-		return guestapi.ExecResult{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return guestapi.ExecResult{}, fmt.Errorf("tool request failed: %s: %s", resp.Status, strings.TrimSpace(string(b)))
-	}
-	var result guestapi.ExecResult
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return result, err
-	}
-	return result, nil
 }
 
 // Check the mounted directory, not its contents. Credential formats and

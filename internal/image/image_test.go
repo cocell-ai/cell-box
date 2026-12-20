@@ -27,8 +27,6 @@ type fakeBuilder struct {
 	buildErr        error
 	dockerfile      string
 	guest           []byte
-	product         []byte
-	emptyDir        bool
 }
 
 func (f *fakeBuilder) Run(ctx context.Context, args []string) ([]byte, error) {
@@ -75,12 +73,6 @@ func (f *fakeBuilder) Run(ctx context.Context, args []string) ([]byte, error) {
 			return nil, err
 		}
 		f.guest = b
-		if b, err = os.ReadFile(filepath.Join(dir, "product", "app.txt")); err == nil {
-			f.product = b
-		}
-		if info, e := os.Stat(filepath.Join(dir, "product", "empty")); e == nil && info.IsDir() {
-			f.emptyDir = true
-		}
 		fields := strings.Split(f.dockerfile, IdentityLabel+"=\"")
 		if len(fields) != 2 {
 			return nil, errors.New("missing image key")
@@ -92,21 +84,14 @@ func (f *fakeBuilder) Run(ctx context.Context, args []string) ([]byte, error) {
 }
 func TestPrepareDeterministicCache(t *testing.T) {
 	guest := staticGuest(t)
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "app.txt"), []byte("product"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(root, "empty"), 0755); err != nil {
-		t.Fatal(err)
-	}
 	f := &fakeBuilder{}
 	b := NewWithRunner(f)
-	o := Options{Base: "base:latest", GuestBinary: guest, ProductDir: root, Platform: "linux/amd64"}
+	o := Options{Base: "base:latest", GuestBinary: guest, Platform: "linux/amd64"}
 	r, err := b.Prepare(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.ImageID != builtID || r.BaseID != baseID || f.builds != 1 || len(f.baseTags) != 1 || len(f.removedTags) != 1 || f.baseTags[0] != f.removedTags[0] || !strings.HasPrefix(f.baseTags[0], "cellbox-local-base:tmp-") || !strings.Contains(f.dockerfile, "FROM "+f.baseTags[0]+"\n") || !containsArg(f.buildArgs, "--pull=false") || !f.cleanupDeadline || string(f.product) != "product" || !f.emptyDir {
+	if r.ImageID != builtID || r.BaseID != baseID || f.builds != 1 || len(f.baseTags) != 1 || len(f.removedTags) != 1 || f.baseTags[0] != f.removedTags[0] || !strings.HasPrefix(f.baseTags[0], "cellbox-local-base:tmp-") || !strings.Contains(f.dockerfile, "FROM "+f.baseTags[0]+"\n") || !containsArg(f.buildArgs, "--pull=false") || !f.cleanupDeadline {
 		t.Fatalf("bad build: %+v, %q", r, f.dockerfile)
 	}
 	r2, err := b.Prepare(context.Background(), o)
@@ -116,15 +101,13 @@ func TestPrepareDeterministicCache(t *testing.T) {
 	if r2 != r || f.builds != 1 {
 		t.Fatalf("cache miss: %+v %+v", r, r2)
 	}
-	if err = os.WriteFile(filepath.Join(root, "app.txt"), []byte("changed"), 0644); err != nil {
-		t.Fatal(err)
-	}
+	o.Platform = "linux/arm64"
 	r3, err := b.Prepare(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if r3.Key == r.Key || f.builds != 2 || len(f.baseTags) != 2 || len(f.removedTags) != 2 || f.baseTags[0] == f.baseTags[1] || f.baseTags[1] != f.removedTags[1] {
-		t.Fatal("payload change did not change image key")
+		t.Fatal("platform change did not change image key")
 	}
 }
 func TestTemporaryBaseTagRemovedAfterBuildFailure(t *testing.T) {
@@ -166,7 +149,7 @@ func TestRejectSymlinkAndInvalidBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := NewWithRunner(&fakeBuilder{})
-	if _, err := b.Prepare(context.Background(), Options{Base: "base:latest", GuestBinary: guest, ProductDir: root}); err == nil {
+	if _, err := b.Prepare(context.Background(), Options{Base: "base:latest", GuestBinary: filepath.Join(root, "link")}); err == nil {
 		t.Fatal("accepted symlink")
 	}
 	if _, err := b.Prepare(context.Background(), Options{Base: "bad\nRUN evil", GuestBinary: guest}); err == nil {

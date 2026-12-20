@@ -71,7 +71,7 @@ func createTestVolume(t *testing.T, f *coreFixture, id string) Volume {
 
 func createVolumeBox(t *testing.T, f *coreFixture, input createRequest) Box {
 	t.Helper()
-	op, err := f.service.create("client-a", input, "", false)
+	op, err := f.service.create(t.Context(), "client-a", input, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,8 +95,7 @@ func destroyVolumeBox(t *testing.T, f *coreFixture, id string) {
 func TestVolumeSurvivesSandboxUpgradeAndExplicitDelete(t *testing.T) {
 	f, p := volumeFixture(t)
 	v := createTestVolume(t, f, "project-disk")
-	template := f.template(t)
-	first := createVolumeBox(t, f, createRequest{ID: "box-v1", OwnerKey: v.OwnerKey, TemplateID: template, HomeVolumeID: v.ID})
+	first := createVolumeBox(t, f, createRequest{ID: "box-v1", OwnerKey: v.OwnerKey, Image: fixtureImage, HomeVolumeID: v.ID})
 	record, err := f.service.store.VolumeRecord("client-a", v.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -120,8 +119,8 @@ func TestVolumeSurvivesSandboxUpgradeAndExplicitDelete(t *testing.T) {
 	if got := decodeResponse[Volume](t, body); got.Phase != "available" {
 		t.Fatalf("destroy changed volume readiness: %+v", got)
 	}
-	v2 := buildCatalogRevision(t, f, template, "v2", "registry.example.test/upgraded:latest")
-	second := createVolumeBox(t, f, createRequest{ID: "box-v2", OwnerKey: v.OwnerKey, RevisionID: v2.ID, HomeVolumeID: v.ID})
+	imageV2 := "registry.example.test/upgraded:latest"
+	second := createVolumeBox(t, f, createRequest{ID: "box-v2", OwnerKey: v.OwnerKey, Image: imageV2, HomeVolumeID: v.ID})
 	if second.Image == first.Image || second.HomeVolumeID != first.HomeVolumeID {
 		t.Fatalf("upgrade did not change image and preserve volume: %+v -> %+v", first, second)
 	}
@@ -158,8 +157,7 @@ func TestVolumeSurvivesSandboxUpgradeAndExplicitDelete(t *testing.T) {
 func TestSharedVolumeKeepsResourceIDConflicts(t *testing.T) {
 	f, _ := volumeFixture(t)
 	v := createTestVolume(t, f, "shared-disk")
-	template := f.template(t)
-	input := createRequest{ID: "box-one", TemplateID: template, OwnerKey: v.OwnerKey, HomeVolumeID: v.ID}
+	input := createRequest{ID: "box-one", Image: fixtureImage, OwnerKey: v.OwnerKey, HomeVolumeID: v.ID}
 	createVolumeBox(t, f, input)
 	status, body := f.call(t, "POST", "/v1/boxes", testClientToken, "", input)
 	wantStatus(t, status, 409, body)
@@ -187,7 +185,6 @@ func TestSharedVolumeKeepsResourceIDConflicts(t *testing.T) {
 func TestConcurrentBoxesCanShareVolume(t *testing.T) {
 	f, p := volumeFixture(t)
 	v := createTestVolume(t, f, "race-disk")
-	template := f.template(t)
 	type result struct {
 		op  Operation
 		err error
@@ -195,7 +192,7 @@ func TestConcurrentBoxesCanShareVolume(t *testing.T) {
 	results := make(chan result, 2)
 	for _, id := range []string{"box-race-a", "box-race-b"} {
 		go func() {
-			op, err := f.service.create("client-a", createRequest{ID: id, OwnerKey: v.OwnerKey, TemplateID: template, Mounts: []Mount{{VolumeID: v.ID, MountPath: "/data"}}}, "", false)
+			op, err := f.service.create(t.Context(), "client-a", createRequest{ID: id, OwnerKey: v.OwnerKey, Image: fixtureImage, Mounts: []Mount{{VolumeID: v.ID, MountPath: "/data"}}}, "", false)
 			results <- result{op, err}
 		}()
 	}
@@ -233,7 +230,6 @@ func TestConcurrentBoxesCanShareVolume(t *testing.T) {
 func TestVolumeAdmissionRejectsMissingForeignAndIncompatibleDisks(t *testing.T) {
 	f, _ := volumeFixture(t)
 	v := createTestVolume(t, f, "owned-disk")
-	template := f.template(t)
 	for _, tc := range []struct {
 		name, volume, owner string
 		status              int
@@ -243,7 +239,7 @@ func TestVolumeAdmissionRejectsMissingForeignAndIncompatibleDisks(t *testing.T) 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, body := f.call(t, "POST", "/v1/boxes", testClientToken, "", createRequest{
-				ID: "box-invalid", OwnerKey: tc.owner, TemplateID: template, HomeVolumeID: tc.volume,
+				ID: "box-invalid", OwnerKey: tc.owner, Image: fixtureImage, HomeVolumeID: tc.volume,
 			})
 			wantStatus(t, status, tc.status, body)
 		})
@@ -259,7 +255,7 @@ func TestVolumeAdmissionRejectsMissingForeignAndIncompatibleDisks(t *testing.T) 
 		t.Fatal(err)
 	}
 	status, body := f.call(t, "POST", "/v1/boxes", testClientToken, "", createRequest{
-		ID: "box-invalid", OwnerKey: v.OwnerKey, TemplateID: template, HomeVolumeID: v.ID,
+		ID: "box-invalid", OwnerKey: v.OwnerKey, Image: fixtureImage, HomeVolumeID: v.ID,
 	})
 	wantStatus(t, status, 409, body)
 	status, body = f.call(t, "GET", "/v1/volumes", otherClientToken, "", nil)
@@ -302,7 +298,7 @@ func TestLegacySandboxDeletionRegistersRetainedVolume(t *testing.T) {
 func TestDeletedObservationPreservesVolumeMetadata(t *testing.T) {
 	f, _ := volumeFixture(t)
 	v := createTestVolume(t, f, "restart-disk")
-	box := createVolumeBox(t, f, createRequest{ID: "box-interrupted-delete", OwnerKey: v.OwnerKey, TemplateID: f.template(t), HomeVolumeID: v.ID})
+	box := createVolumeBox(t, f, createRequest{ID: "box-interrupted-delete", OwnerKey: v.OwnerKey, Image: fixtureImage, HomeVolumeID: v.ID})
 	// Observing a deleted Box never changes an independent volume's readiness.
 	if err := f.service.store.Write(context.Background(), func(tx *storeTx) error {
 		b, err := tx.Box("client-a", box.ID)
@@ -406,7 +402,7 @@ func TestVolumeRestartPreservesDataAndAllowsInterruptedDeleteCleanup(t *testing.
 func TestPurgeDoesNotDeleteVolumeOperationsWithSamePublicID(t *testing.T) {
 	f, _ := volumeFixture(t)
 	v := createTestVolume(t, f, "shared-resource-name")
-	box := createVolumeBox(t, f, createRequest{ID: v.ID, OwnerKey: v.OwnerKey, TemplateID: f.template(t), HomeVolumeID: v.ID})
+	box := createVolumeBox(t, f, createRequest{ID: v.ID, OwnerKey: v.OwnerKey, Image: fixtureImage, HomeVolumeID: v.ID})
 	destroyVolumeBox(t, f, box.ID)
 	if err := f.service.purgeBox(context.Background(), "client-a", box.ID); err != nil {
 		t.Fatal(err)
@@ -421,9 +417,8 @@ func TestMultipleMountsSurviveSandboxReplacement(t *testing.T) {
 	f, p := volumeFixture(t)
 	home := createTestVolume(t, f, "multi-home")
 	data := createTestVolume(t, f, "multi-data")
-	template := f.template(t)
 	mounts := []Mount{{VolumeID: home.ID, MountPath: "/home/agent"}, {VolumeID: data.ID, MountPath: "/data", ReadOnly: true}}
-	first := createVolumeBox(t, f, createRequest{ID: "multi-v1", OwnerKey: home.OwnerKey, TemplateID: template, Mounts: mounts})
+	first := createVolumeBox(t, f, createRequest{ID: "multi-v1", OwnerKey: home.OwnerKey, Image: fixtureImage, Mounts: mounts})
 	if len(first.Mounts) != 2 || first.Mounts[1] != mounts[1] || first.HomeVolumeID != home.ID {
 		t.Fatalf("mounts changed during admission: %+v", first)
 	}
@@ -439,8 +434,8 @@ func TestMultipleMountsSurviveSandboxReplacement(t *testing.T) {
 	}
 	destroyVolumeBox(t, f, first.ID)
 	mounts[1].MountPath, mounts[1].ReadOnly = "/srv/data", false
-	v2 := buildCatalogRevision(t, f, template, "multi-v2", "registry.example.test/multi-v2:latest")
-	second := createVolumeBox(t, f, createRequest{ID: "multi-v2", OwnerKey: home.OwnerKey, RevisionID: v2.ID, Mounts: mounts})
+	imageV2 := "registry.example.test/multi-v2:latest"
+	second := createVolumeBox(t, f, createRequest{ID: "multi-v2", OwnerKey: home.OwnerKey, Image: imageV2, Mounts: mounts})
 	if second.Image == first.Image || second.Mounts[1].MountPath != "/srv/data" {
 		t.Fatalf("replacement did not apply new image and paths: %+v", second)
 	}
@@ -466,7 +461,7 @@ func TestRepeatedAndNestedMountPathsArePassedThrough(t *testing.T) {
 		{VolumeID: second.ID, MountPath: "/data/logs"},
 		{VolumeID: first.ID, MountPath: "/data", ReadOnly: true},
 	}
-	box := createVolumeBox(t, f, createRequest{ID: "mount-paths", OwnerKey: first.OwnerKey, TemplateID: f.template(t), Mounts: mounts})
+	box := createVolumeBox(t, f, createRequest{ID: "mount-paths", OwnerKey: first.OwnerKey, Image: fixtureImage, Mounts: mounts})
 	if len(box.Mounts) != len(mounts) || box.HomeVolumeID != "" || box.Capabilities.Archives != "none" {
 		t.Fatalf("data-only mounts introduced an implicit HOME: %+v", box)
 	}
@@ -498,9 +493,8 @@ func TestMultiVolumeAdmissionFailureKeepsBoxIDAvailable(t *testing.T) {
 	f, _ := volumeFixture(t)
 	a := createTestVolume(t, f, "atomic-a")
 	b := createTestVolume(t, f, "atomic-b")
-	template := f.template(t)
-	createVolumeBox(t, f, createRequest{ID: "existing-owner", OwnerKey: b.OwnerKey, TemplateID: template, Mounts: []Mount{{VolumeID: b.ID, MountPath: "/data"}}})
-	input := createRequest{ID: "atomic-box", OwnerKey: a.OwnerKey, TemplateID: template, Mounts: []Mount{{VolumeID: a.ID, MountPath: "/data"}, {VolumeID: "missing-volume", MountPath: "/other"}}}
+	createVolumeBox(t, f, createRequest{ID: "existing-owner", OwnerKey: b.OwnerKey, Image: fixtureImage, Mounts: []Mount{{VolumeID: b.ID, MountPath: "/data"}}})
+	input := createRequest{ID: "atomic-box", OwnerKey: a.OwnerKey, Image: fixtureImage, Mounts: []Mount{{VolumeID: a.ID, MountPath: "/data"}, {VolumeID: "missing-volume", MountPath: "/other"}}}
 	status, body := f.call(t, "POST", "/v1/boxes", testClientToken, "", input)
 	wantStatus(t, status, 404, body)
 	if record, err := f.service.store.VolumeRecord("client-a", a.ID); err != nil || record.Volume.Phase != "available" || record.Volume.Version != a.Version {
@@ -513,14 +507,13 @@ func TestMultiVolumeAdmissionFailureKeepsBoxIDAvailable(t *testing.T) {
 func TestMountFormatAndArchiveCoverage(t *testing.T) {
 	f, _ := volumeFixture(t)
 	v := createTestVolume(t, f, "format-disk")
-	template := f.template(t)
 	for _, mountPath := range []string{"relative", "/", "/data/../other", "/data\x01", "/data\n"} {
-		status, body := f.call(t, "POST", "/v1/boxes", testClientToken, "", createRequest{ID: "invalid-format", OwnerKey: v.OwnerKey, TemplateID: template, Mounts: []Mount{{VolumeID: v.ID, MountPath: mountPath}}})
+		status, body := f.call(t, "POST", "/v1/boxes", testClientToken, "", createRequest{ID: "invalid-format", OwnerKey: v.OwnerKey, Image: fixtureImage, Mounts: []Mount{{VolumeID: v.ID, MountPath: mountPath}}})
 		wantStatus(t, status, 400, body)
 	}
-	status, body := f.call(t, "POST", "/v1/boxes", testClientToken, "", createRequest{ID: "invalid-format", OwnerKey: v.OwnerKey, TemplateID: template, HomeVolumeID: v.ID, Mounts: []Mount{{VolumeID: v.ID, MountPath: "/data"}}})
+	status, body := f.call(t, "POST", "/v1/boxes", testClientToken, "", createRequest{ID: "invalid-format", OwnerKey: v.OwnerKey, Image: fixtureImage, HomeVolumeID: v.ID, Mounts: []Mount{{VolumeID: v.ID, MountPath: "/data"}}})
 	wantStatus(t, status, 400, body)
-	box := createVolumeBox(t, f, createRequest{ID: "invalid-format", OwnerKey: v.OwnerKey, TemplateID: template, Mounts: []Mount{{VolumeID: v.ID, MountPath: "/home/agent", ReadOnly: true}}})
+	box := createVolumeBox(t, f, createRequest{ID: "invalid-format", OwnerKey: v.OwnerKey, Image: fixtureImage, Mounts: []Mount{{VolumeID: v.ID, MountPath: "/home/agent", ReadOnly: true}}})
 	if box.Capabilities.Archives != "none" {
 		t.Fatal("read-only HOME advertised workspace capture")
 	}

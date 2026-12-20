@@ -48,7 +48,7 @@ helm template cellbox "$root/charts/cellbox" --namespace cellbox "${common[@]}" 
 grep -q '^kind: Deployment$' "$tmp/rendered.yaml"
 ! grep -q '^kind: DaemonSet$' "$tmp/rendered.yaml"
 grep -q 'name: cellbox-server' "$tmp/rendered.yaml"
-grep -q 'name: cellbox-api' "$tmp/rendered.yaml" # stable SDK service name
+grep -q 'name: cellbox-api' "$tmp/rendered.yaml"
 grep -q 'command: \[/opt/cellbox/bin/cellbox-server\]' "$tmp/rendered.yaml"
 grep -q -- '--host-mount-namespace' "$tmp/rendered.yaml"
 grep -q -- '--warm-pool-size=2' "$tmp/rendered.yaml"
@@ -97,22 +97,5 @@ expect_failure 'api.namespace must match the release namespace' "${common[@]}" -
 expect_failure 'api.nodeSelector kubernetes.io/hostname conflicts with server.nodeName' "${common[@]}" --set api.nodeSelector.kubernetes\\.io/hostname=another-node
 expect_failure 'api.config.dataDir must be /var/lib/cellbox-data' "${common[@]}" --set api.config.dataDir=/tmp/cellbox
 expect_failure 'storage.hostPath must be a clean absolute path other than /' "${common[@]}" --set storage.hostPath=/
-
-cat > "$tmp/workload-profile.yaml" <<'YAML'
-api:
-  config:
-    profiles:
-      - id: hot
-        workloadHotSwitch: true
-        sharedReadOnlyHostPath: /srv/example/shared
-        debugReadWriteHostPath: /srv/example/shared/runtime/debug-homes
-        harnessHostPath: /srv/example/releases
-YAML
-helm template cellbox "$root/charts/cellbox" --namespace cellbox "${common[@]}" -f "$tmp/workload-profile.yaml" > "$tmp/workload.yaml"
-! grep -q 'name: workload-host-' "$tmp/workload.yaml"
-! grep -q 'CELLBOX_WORKLOAD_HOST_PATHS' "$tmp/workload.yaml"
-grep -q 'mountPath: /var/lib/cellbox$' "$tmp/workload.yaml"
-helm template cellbox "$root/charts/cellbox" --namespace cellbox "${common[@]}" --set api.manageSecrets=false > "$tmp/workload-secret.yaml"
-! grep -q 'name: workload-host-' "$tmp/workload-secret.yaml"
 
 echo 'PASS: one node-pinned server deployment, shared persistent data path, BuildKit sidecar, and configuration guards'

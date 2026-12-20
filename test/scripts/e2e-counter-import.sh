@@ -7,7 +7,6 @@ uv run python - "$@" <<'PY'
 import json
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import sys
 import time
@@ -22,7 +21,7 @@ evidence = Path(os.environ.get('EVIDENCE_DIR', 'tmp/validation/counter-import'))
 evidence.mkdir(parents=True, exist_ok=True)
 report = {'source': source, 'profileId': profile}
 boxes, archives = [], []
-template_id = revision_id = None
+volumes = set()
 
 def save(name, value):
     (evidence / (name + '.json')).write_text(json.dumps(value, indent=2) + '\n')
@@ -63,7 +62,12 @@ def create(path, body, name):
     report[name] = op['targetId']
     boxes.append(op['targetId'])
     save('report', report)
-    return wait(op)['targetId']
+    box_id = wait(op)['targetId']
+    record = call('GET', '/v1/boxes/' + box_id)
+    if record.get('homeVolumeId'):
+        volumes.add(record['homeVolumeId'])
+    volumes.update(m['volumeId'] for m in record.get('mounts', []) if m.get('volumeId'))
+    return box_id
 
 def app(box, endpoint):
     return call('GET', f'/v1/boxes/{box}/services/8000/{endpoint}')
@@ -95,28 +99,16 @@ def runtime(box):
             'clusterIP': svc['spec']['clusterIP'], 'restartCounts': [x['restartCount'] for x in pod['status']['containerStatuses']]}
 
 try:
-    configured = next(p for p in call('GET', '/v1/profiles') if p['id'] == profile)
-    workspace = configured['workspace']
-    run = 'docker run --rm -e ' + shlex.quote('COUNTER_MARKER_PATH=' + workspace + '/marker')
-    run += ' -w ' + shlex.quote(workspace) + ' -p 127.0.0.1:18000:8000 ' + shlex.quote(source)
-    template = call('POST', '/v1/templates', {'name': 'counter-import-' + str(uuid.uuid4()), 'description': 'counter import and revision e2e'})
-    template_id = template['id']
-    build_request = {'userVersion': 'v1', 'baseImage': source, 'profileId': profile, 'runCommand': run}
-    op = call('POST', f'/v1/templates/{template_id}/revisions', build_request)
-    build = wait(op)
-    revision_id = build['result']['revisionId']
-    revision = call('GET', '/v1/template-revisions/' + revision_id)
-    report['revisionId'] = revision_id
-    report['image'] = revision['image']
-    save('revision', revision)
-    assert '@sha256:' in revision['resolvedBaseImage'] and '@sha256:' in revision['image']
+    box = create('/v1/boxes', {'image': source, 'profileId': profile, 'ownerKey': 'counter-import-' + str(uuid.uuid4())}, 'boxId')
+    created = call('GET', '/v1/boxes/' + box)
+    report['image'] = created['image']
+    save('box', created)
+    assert '@sha256:' in created['image'] and created['profileId'] == profile
     expected_digest = os.environ.get('COUNTER_SOURCE_DIGEST')
     if expected_digest:
-        assert revision['resolvedBaseImage'].endswith('@' + expected_digest)
-    assert revision['baseImage'] == source and revision['runCommand'] == run and revision['profileId'] == profile
-    print('PASS: registry base resolved, immutable template revision built', flush=True)
+        assert created['image'].endswith('@' + expected_digest)
+    print('PASS: registry image resolved to a fixed digest and Box created', flush=True)
 
-    box = create('/v1/boxes', {'revisionId': revision_id, 'ownerKey': 'counter-import-' + str(uuid.uuid4())}, 'boxId')
     ready(box)
     for i in range(1, 11):
         assert app(box, 'increment') == f'{i}\n'.encode()
@@ -157,9 +149,9 @@ try:
     archives.append(archive)
     report['archiveId'] = archive
     # Capture leaves the source suspended; restore creates a separate staged sandbox.
-    restored = create('/v1/boxes:restore', {'revisionId': revision_id, 'ownerKey': 'counter-restore-' + str(uuid.uuid4()), 'archiveId': archive}, 'restoredBoxId')
+    restored = create('/v1/boxes:restore', {'ownerKey': 'counter-restore-' + str(uuid.uuid4()), 'archiveId': archive}, 'restoredBoxId')
     restored_box = call('GET', '/v1/boxes/' + restored)
-    assert restored_box['phase'] == 'staged' and restored_box['revisionId'] == revision_id
+    assert restored_box['phase'] == 'staged' and restored_box['image'] == created['image']
     assert call('GET', f'/v1/boxes/{restored}/files?path=marker') == before['instance'].encode()
     assert call('GET', f'/v1/boxes/{restored}/files?path=counter-proof.json') == proof
     wait(call('POST', f'/v1/boxes/{restored}:activate'))
@@ -176,6 +168,10 @@ finally:
     failed = False
     for box_id in reversed(boxes):
         try:
+            record = call('GET', '/v1/boxes/' + box_id)
+            if record.get('homeVolumeId'):
+                volumes.add(record['homeVolumeId'])
+            volumes.update(m['volumeId'] for m in record.get('mounts', []) if m.get('volumeId'))
             wait(call('POST', f'/v1/boxes/{box_id}:destroy'))
         except Exception as error:
             failed = True
@@ -186,14 +182,14 @@ finally:
         except Exception as error:
             failed = True
             print(f'Could not delete test archive {archive}: {error}', file=sys.stderr)
-    if template_id and not revision_id:
+    for volume_id in sorted(volumes):
         try:
-            call('DELETE', '/v1/templates/' + template_id)
+            volume = call('GET', '/v1/volumes/' + volume_id)
+            if volume['phase'] != 'deleted':
+                wait(call('DELETE', '/v1/volumes/' + volume_id))
         except Exception as error:
             failed = True
-            print(f'Could not delete empty test template {template_id}: {error}', file=sys.stderr)
+            print(f'Could not delete test volume {volume_id}: {error}', file=sys.stderr)
     if failed:
         raise RuntimeError('Test resource cleanup incomplete; inspect the IDs above')
-if template_id:
-    print(f'Preserved template {template_id} and revision {revision_id}; phase one does not delete built revisions', flush=True)
 PY

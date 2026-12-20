@@ -6,7 +6,6 @@ import (
 
 	api "github.com/cocell-ai/cell-box/api/v1alpha1"
 	"github.com/cocell-ai/cell-box/internal/boxprovider"
-	"github.com/cocell-ai/cell-box/internal/catalog"
 	"github.com/cocell-ai/cell-box/internal/guestapi"
 	"github.com/cocell-ai/cell-box/internal/objectstorage"
 	"github.com/cocell-ai/cell-box/internal/runtimecontrol"
@@ -32,16 +31,8 @@ type Profile struct {
 	NodeName               string   `json:"nodeName,omitempty"`
 	Namespace              string   `json:"namespace,omitempty"`
 	SharedReadOnlyHostPath string   `json:"sharedReadOnlyHostPath,omitempty"`
-	HarnessHostPath        string   `json:"harnessHostPath,omitempty"`
-	// HarnessRepository is the operator-controlled source for Harness images.
-	HarnessRepository string `json:"harnessRepository,omitempty"`
-	// WorkloadHotSwitch explicitly admits the control-plane workload protocol.
-	WorkloadHotSwitch     bool   `json:"workloadHotSwitch,omitempty"`
-	DebugReadOnlyHostPath string `json:"debugReadOnlyHostPath,omitempty"`
-	// With WorkloadHotSwitch, use the canonical absolute host path, disjoint
-	// from workload-selectors under nodeBase or local-runsc dataDir.
-	// Operators must avoid symlink and bind-mount aliases.
-	DebugReadWriteHostPath string `json:"debugReadWriteHostPath,omitempty"`
+	DebugReadOnlyHostPath  string   `json:"debugReadOnlyHostPath,omitempty"`
+	DebugReadWriteHostPath string   `json:"debugReadWriteHostPath,omitempty"`
 	// PersistentHome records the immutable storage layout, not an operator
 	// switch. Config validation enables it for new resumable and local-runsc
 	// Boxes; old stored profiles retain false. The initially empty HOME hides
@@ -53,6 +44,8 @@ type Profile struct {
 	Guest     guestapi.Config `json:"guest"`
 }
 type Config struct {
+	DefaultProfileID string                                                                   `json:"defaultProfileId,omitempty"`
+	PrepareImage     func(context.Context, string, Profile, Archive) (string, Profile, error) `json:"-"`
 	// Live operator policy also covers Boxes created before this setting was enabled.
 	RemoteSandboxProfiles []string `json:"remoteSandboxProfiles,omitempty"`
 	// Optional per-Box overrides in seconds. Other managed Boxes use one hour.
@@ -60,7 +53,6 @@ type Config struct {
 
 	// HomeStoreID selects the node's pre-mounted external store for new Kubernetes volumes only.
 	HomeStoreID          string                                               `json:"homeStoreId,omitempty"`
-	CatalogBuilder       catalog.Builder                                      `json:"-"`
 	AttachRuntimeJournal func(context.Context, *runtimecontrol.Journal) error `json:"-"`
 	NodeBase             string                                               `json:"-"`
 	// ClientID selects a data namespace; it is not an authenticated identity.
@@ -91,55 +83,45 @@ func (e *APIError) Error() string         { return e.Message }
 func apiError(code, message string) error { return &APIError{Code: code, Message: message} }
 
 type Capabilities struct {
-	Exec                 bool   `json:"exec"`
-	Files                bool   `json:"files"`
-	HTTP                 bool   `json:"http"`
-	WebSocket            bool   `json:"websocket"`
-	PTY                  bool   `json:"pty"`
-	ReconnectExec        bool   `json:"reconnectExec"`
-	Suspend              string `json:"suspend"`
-	Archives             string `json:"archives"`
-	ProtectedTools       bool   `json:"protectedTools"`
-	CredentialBatch      bool   `json:"credentialBatch,omitempty"`
-	InternalServices     bool   `json:"internalServices,omitempty"`
-	RootDebug            bool   `json:"rootDebug,omitempty"`
-	PlatformReleases     bool   `json:"platformReleases,omitempty"`
-	MountedGuest         bool   `json:"mountedGuest,omitempty"`
-	MountedWorkloadSetup bool   `json:"mountedWorkloadSetup,omitempty"`
-	MountedReleaseTools  bool   `json:"mountedReleaseTools,omitempty"`
-	WorkloadReleases     bool   `json:"workloadReleases,omitempty"`
-	WorkloadHotSwitch    bool   `json:"workloadHotSwitch,omitempty"`
-	SharedDirectory      bool   `json:"sharedDirectory,omitempty"`
-	MountedToolRuntime   bool   `json:"mountedToolRuntime,omitempty"`
-	MountedDebugHome     bool   `json:"mountedDebugHome,omitempty"`
-	PersistentHome       bool   `json:"persistentHome,omitempty"`
+	Exec               bool   `json:"exec"`
+	Files              bool   `json:"files"`
+	HTTP               bool   `json:"http"`
+	WebSocket          bool   `json:"websocket"`
+	PTY                bool   `json:"pty"`
+	ReconnectExec      bool   `json:"reconnectExec"`
+	Suspend            string `json:"suspend"`
+	Archives           string `json:"archives"`
+	ProtectedTools     bool   `json:"protectedTools"`
+	CredentialBatch    bool   `json:"credentialBatch,omitempty"`
+	InternalServices   bool   `json:"internalServices,omitempty"`
+	RootDebug          bool   `json:"rootDebug,omitempty"`
+	MountedGuest       bool   `json:"mountedGuest,omitempty"`
+	SharedDirectory    bool   `json:"sharedDirectory,omitempty"`
+	MountedToolRuntime bool   `json:"mountedToolRuntime,omitempty"`
+	MountedDebugHome   bool   `json:"mountedDebugHome,omitempty"`
+	PersistentHome     bool   `json:"persistentHome,omitempty"`
 }
 type Box struct {
-	Roles           []string     `json:"roles,omitempty"`
-	SystemTools     []string     `json:"systemTools,omitempty"`
-	HTTPService     *HTTPService `json:"httpService,omitempty"`
-	Mounts          []Mount      `json:"mounts,omitempty"`
-	HomeVolumeID    string       `json:"homeVolumeId,omitempty"`
-	TemplateID      string       `json:"templateId"`
-	RevisionID      string       `json:"revisionId"`
-	TemplateName    string       `json:"templateName"`
-	TemplateVersion string       `json:"templateVersion"`
-	HarnessRevision string       `json:"harnessRevision,omitempty"`
-	ID              string       `json:"id"`
-	OwnerKey        string       `json:"ownerKey"`
-	ProfileID       string       `json:"profileId"`
-	Phase           string       `json:"phase"`
-	Generation      uint64       `json:"generation"`
-	ExecutionID     string       `json:"executionId,omitempty"`
-	ObservedAt      *time.Time   `json:"observedAt,omitempty"`
-	Version         uint64       `json:"resourceVersion"`
-	Image           string       `json:"image"`
-	ImageID         string       `json:"imageId,omitempty"`
-	Workspace       string       `json:"workspace"`
-	Capabilities    Capabilities `json:"capabilities"`
-	OperationID     string       `json:"operationId,omitempty"`
-	Error           *APIError    `json:"error,omitempty"`
-	CreatedAt       time.Time    `json:"createdAt"`
+	Roles        []string     `json:"roles,omitempty"`
+	SystemTools  []string     `json:"systemTools,omitempty"`
+	HTTPService  *HTTPService `json:"httpService,omitempty"`
+	Mounts       []Mount      `json:"mounts,omitempty"`
+	HomeVolumeID string       `json:"homeVolumeId,omitempty"`
+	ID           string       `json:"id"`
+	OwnerKey     string       `json:"ownerKey"`
+	ProfileID    string       `json:"profileId"`
+	Phase        string       `json:"phase"`
+	Generation   uint64       `json:"generation"`
+	ExecutionID  string       `json:"executionId,omitempty"`
+	ObservedAt   *time.Time   `json:"observedAt,omitempty"`
+	Version      uint64       `json:"resourceVersion"`
+	Image        string       `json:"image"`
+	ImageID      string       `json:"imageId,omitempty"`
+	Workspace    string       `json:"workspace"`
+	Capabilities Capabilities `json:"capabilities"`
+	OperationID  string       `json:"operationId,omitempty"`
+	Error        *APIError    `json:"error,omitempty"`
+	CreatedAt    time.Time    `json:"createdAt"`
 }
 type boxRecord struct {
 	IdleSuspended        bool               `json:"idleSuspended,omitempty"`
@@ -182,10 +164,7 @@ type Execution struct {
 	Result      *guestapi.ExecResult `json:"result,omitempty"`
 }
 type Archive struct {
-	TemplateID      string `json:"templateId"`
-	RevisionID      string `json:"revisionId"`
-	TemplateName    string `json:"templateName"`
-	TemplateVersion string `json:"templateVersion"`
+	Image string `json:"image,omitempty"`
 	// Recovery and image deletion must not depend on a retained source Box.
 	ManifestVersion int               `json:"manifestVersion,omitempty"`
 	ID              string            `json:"id"`

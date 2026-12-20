@@ -8,7 +8,6 @@ import (
 	"errors"
 	api "github.com/cocell-ai/cell-box/api/v1alpha1"
 	lifecycle "github.com/cocell-ai/cell-box/internal/runtime"
-	"github.com/cocell-ai/cell-box/internal/warmtemplates"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -43,71 +42,6 @@ func TestMountedGuestBootstrapAffectsPodAndWarmPool(t *testing.T) {
 	w.Spec.GuestBinaryHostPath = strings.Replace(w.Spec.GuestBinaryHostPath, strings.Repeat("a", 64), strings.Repeat("b", 64), 1)
 	if hash == legacyHash || hash == api.WarmSpecFingerprint(w) {
 		t.Fatal("warm pool must distinguish the pinned Guest binary")
-	}
-}
-
-func TestWorkloadSelectorMountAndDebugIsolation(t *testing.T) {
-	_, _, w := fixture(t)
-	oldHash := fingerprint(w)
-	w.Spec.SharedReadOnlyHostPath = "/srv/shared"
-	w.Spec.DebugReadWriteHostPath = "/srv/shared/runtime/debug-homes"
-	w.Spec.WorkloadHotSwitch = true
-	w.Status.SpecHash = ""
-	if fingerprint(w) == oldHash {
-		t.Fatal("hot capability must affect fingerprint")
-	}
-	if err := validate(w, "/srv/node"); err != nil {
-		t.Fatal(err)
-	}
-	volumes := hostVolumes(w, "/srv/node")
-	mounts := hostMounts(w)
-	var source, target, debugHome bool
-	for _, v := range volumes {
-		if v.Name == "workload-selectors" {
-			source = v.HostPath != nil && v.HostPath.Path == "/srv/node/workload-selectors" && *v.HostPath.Type == core.HostPathDirectory
-		}
-	}
-	for _, m := range mounts {
-		if m.Name == "workload-selectors" {
-			target = m.MountPath == api.WorkloadSelectorMountPath && m.ReadOnly && m.SubPath == ""
-		}
-		if m.Name == "debug-host" {
-			debugHome = m.MountPath == api.DebugHomeMountPath && !m.ReadOnly
-		}
-	}
-	if !source || !target || !debugHome {
-		t.Fatalf("selector and debug HOME mounts: %+v %+v", volumes, mounts)
-	}
-	pod := &core.Pod{Spec: core.PodSpec{Volumes: volumes, Containers: []core.Container{{VolumeMounts: mounts}}}}
-	if !admittedDebugMount(w, pod, "/srv/node") {
-		t.Fatal("expected admitted mounts")
-	}
-	for i := range pod.Spec.Containers[0].VolumeMounts {
-		if pod.Spec.Containers[0].VolumeMounts[i].Name == "workload-selectors" {
-			pod.Spec.Containers[0].VolumeMounts[i].ReadOnly = false
-		}
-	}
-	if admittedDebugMount(w, pod, "/srv/node") {
-		t.Fatal("admitted writable selector")
-	}
-	for _, destination := range []string{"/var/lib/cellbox", api.WorkloadSelectorMountPath, api.WorkloadSelectorMountPath + "/boxes"} {
-		w.Spec.Mounts = []api.VolumeMount{{UID: "volume-one", MountPath: destination}}
-		if err := validate(w, "/srv/node"); err == nil {
-			t.Fatalf("accepted selector-shadowing mount %s", destination)
-		}
-	}
-	w.Spec.Mounts = nil
-	for _, debug := range []string{"/srv/node", "/srv/node/workload-selectors", "/srv/node/workload-selectors/boxes"} {
-		w.Spec.DebugReadWriteHostPath = debug
-		if err := validate(w, "/srv/node"); err == nil {
-			t.Fatalf("accepted writable debug path %s", debug)
-		}
-	}
-	for _, debug := range []string{"srv/shared/runtime/debug-homes", "/srv/shared/runtime/../debug-homes"} {
-		w.Spec.DebugReadWriteHostPath = debug
-		if err := validate(w, "/srv/node"); err == nil || !strings.Contains(err.Error(), "clean absolute") {
-			t.Fatalf("noncanonical debug path %q: %v", debug, err)
-		}
 	}
 }
 
@@ -431,11 +365,7 @@ func TestResumePathIsStandardWhenConfiguredWarmPoolMisses(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Runtime = &localResumeWarmRuntime{fakeRuntime: f, deadline: time.Now().Add(time.Minute)}
-	r.WarmPool = &WarmPool{Reconciler: r, Namespace: w.Namespace, Size: 1,
-		ReadDesired: func(context.Context) ([]warmtemplates.Template, string, error) {
-			return []warmtemplates.Template{{ID: "miss-template", Slots: 1, Spec: w.Spec}}, "miss-hash", nil
-		},
-	}
+	r.WarmPool = &WarmPool{Reconciler: r, Namespace: w.Namespace, Size: 1}
 	w.Spec.DesiredState = "Running"
 	w.Spec.TransitionID = "resume-next"
 	if err := r.Update(ctx, w); err != nil {
@@ -762,33 +692,5 @@ func TestInventoryFailureKeepsPausePending(t *testing.T) {
 	step(t, r, w)
 	if w.Status.Phase != "Suspended" {
 		t.Fatalf("pause did not complete after index recovery: %s", w.Status.Phase)
-	}
-}
-
-func TestProtectedHarnessAndExistingSelectionMounts(t *testing.T) {
-	_, _, w := fixture(t)
-	w.Spec.SharedReadOnlyHostPath = "/srv/management"
-	legacy := api.WarmSpecFingerprint(w)
-	w.Spec.HarnessHostPath = "/srv/published/harness"
-	w.Status.SpecHash = fingerprint(w)
-	if err := validate(w); err != nil {
-		t.Fatal(err)
-	}
-	if legacy == api.WarmSpecFingerprint(w) {
-		t.Fatal("shared and separate release layouts cannot reuse the same warm sandbox")
-	}
-	volumes, mounts := hostVolumes(w), hostMounts(w)
-	if len(volumes) != 2 || volumes[1].HostPath.Path != w.Spec.HarnessHostPath ||
-		len(mounts) != 3 || mounts[1].Name != "harness" || !mounts[1].ReadOnly ||
-		mounts[1].MountPath != api.SharedMountPath+"/harness" || mounts[2].Name != "shared" ||
-		mounts[2].SubPath != "harness/boxes" || mounts[2].MountPath != api.SharedMountPath+"/harness/boxes" || !mounts[2].ReadOnly {
-		t.Fatalf("incorrect runtime mounts: %v, %v", volumes, mounts)
-	}
-	w.Status.SpecHash = ""
-	for _, invalid := range []string{"/srv", "/srv/management", "/srv/management/harness", "/srv/x/../release"} {
-		w.Spec.HarnessHostPath = invalid
-		if validate(w) == nil {
-			t.Fatalf("unsafe publisher path %q", invalid)
-		}
 	}
 }

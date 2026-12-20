@@ -4,7 +4,7 @@ Run Cellbox on one Linux machine with the `local-runsc` provider: a single `cell
 
 ## What you get
 
-The same REST API and Go SDK as the Kubernetes deployment, backed by local gVisor sandboxes:
+The same REST API as the Kubernetes deployment, backed by local gVisor sandboxes:
 
 - create Boxes from templates and revisions, run commands, read and write files, proxy HTTP to ports in a Box;
 - suspend a Box to a checkpoint on this machine and resume it with process memory intact;

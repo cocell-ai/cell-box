@@ -1,6 +1,6 @@
 # Concepts and terminology
 
-This page fixes the meaning of the words used across the Cellbox documentation, the REST API and the Go SDK. Read it first if a term in another guide is unclear.
+This page fixes the meaning of the words used across the Cellbox documentation, the REST API. Read it first if a term in another guide is unclear.
 
 ## Naming conventions
 
@@ -51,7 +51,7 @@ A Box reports a runtime `phase`. `running` does not mean the application is heal
 | `deleting`, `deleted` | Destroy in progress / finished. |
 | `failed` | The runtime failed. Failures are reported, never hidden by silently starting a fresh instance. |
 
-Suspend and resume keep the same Box ID, but resume runs in a different Pod, so the Box generation changes. After resume use the new generation (the Go SDK returns a new handle).
+Suspend and resume keep the same Box ID, but resume runs in a different Pod, so the Box generation changes. After resume use the new generation.
 
 ## Runtime terms (Kubernetes)
 

@@ -44,160 +44,6 @@ components:
         denied, 404 missing or not owned, 409 conflict/busy/stale generation, 410 expired result or operation, 422
         unsupported, 502 runtime failure, 504 timeout, or UNKNOWN_OUTCOME when an accepted operation has no confirmed result.'
   schemas:
-    WorkloadStatus:
-      type: object
-      required: [desiredRevision, activeRevision, previousRevision, state, requestId, error]
-      properties:
-        desiredRevision: {type: string, description: Requested revision, or the initial pin before any request.}
-        activeRevision: {type: string, description: Active selection published after Guest reconciliation. Initially the template pin.}
-        previousRevision: {type: string}
-        state: {type: string, enum: [idle, switching, ready, rolling_back, failed]}
-        requestId: {type: string}
-        error:
-          nullable: true
-          type: object
-          required: [code, message]
-          properties:
-            code: {type: string}
-            message: {type: string}
-        restored: {type: boolean, description: The failed attempt restored the managed configuration and verified the previous workload.}
-        rollbackError:
-          type: object
-          description: The Guest reported a recovery failure. Further switches are denied while this condition persists.
-          required: [code, message]
-          properties:
-            code: {type: string}
-            message: {type: string}
-        previousRollbackError:
-          type: object
-          description: Diagnostic from a failed restart of the previous revision before recovery of an already committed candidate.
-          required: [code, message]
-          properties:
-            code: {type: string}
-            message: {type: string}
-    Template:
-      additionalProperties: false
-      description: Client-owned template family. Revisions contain immutable build configuration.
-      properties:
-        id:
-          type: string
-          pattern: '^tpl-[0-9a-f]+$'
-        name:
-          type: string
-          pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$'
-          maxLength: 80
-        description:
-          type: string
-          maxLength: 8192
-        defaultWarmSlots:
-          type: integer
-          minimum: 0
-          maximum: 1024
-        stableRevisionId:
-          type: string
-        generation:
-          type: integer
-          minimum: 1
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
-      required: [id, name, defaultWarmSlots, generation, createdAt, updatedAt]
-      type: object
-    TemplateRevision:
-      additionalProperties: false
-      description: Immutable built sandbox configuration, except description, status and warmSlots.
-      properties:
-        id: {type: string}
-        templateId: {type: string}
-        templateName: {type: string}
-        userVersion: {type: string}
-        revision: {type: integer, minimum: 1}
-        version: {type: string, description: Display version, for example 1.01-r2.}
-        description: {type: string}
-        profileId: {type: string}
-        baseImage: {type: string, description: Submitted base image reference.}
-        resolvedBaseImage: {type: string, description: Base image reference resolved to its immutable digest.}
-        image: {type: string, description: Final immutable image digest.}
-        buildCommand: {type: string}
-        runCommand: {type: string}
-        harnessImage: {type: string, description: Immutable registry image used to install the Harness release.}
-        harnessRevision: {type: string, pattern: '^[0-9a-f]{64}$', description: Immutable mounted Harness release selected by this template revision.}
-        platform: {type: string}
-        cpu: {type: number, minimum: 0, description: Configured CPU limit; zero means no limit.}
-        memoryMiB: {type: integer, minimum: 0, description: Configured memory limit in MiB; zero means no limit.}
-        warmSlots: {type: integer, minimum: 0, maximum: 1024}
-        status: {type: string, enum: [active, retired]}
-        generation: {type: integer, minimum: 1}
-        buildOperationId: {type: string}
-        createdAt: {type: string, format: date-time}
-        updatedAt: {type: string, format: date-time}
-      required: [id, templateId, templateName, userVersion, revision, version, profileId, baseImage, resolvedBaseImage, image, platform, cpu, memoryMiB, warmSlots, status, generation, buildOperationId, createdAt, updatedAt]
-      type: object
-    WarmPoolResources:
-      type: object
-      description: Configured Kubernetes requests and limits for allocated idle warm Pods, not measured usage.
-      properties:
-        cpuRequestMilli: {type: integer, format: int64}
-        cpuLimitMilli: {type: integer, format: int64}
-        memoryRequestBytes: {type: integer, format: int64}
-        memoryLimitBytes: {type: integer, format: int64}
-      required: [cpuRequestMilli, cpuLimitMilli, memoryRequestBytes, memoryLimitBytes]
-    WarmPoolStatus:
-      type: object
-      description: Pool counters aggregate all compatible revisions attached to this pool and may repeat in each revision's status. Deduplicate by poolId when summarizing.
-      properties:
-        poolId: {type: string}
-        requestedSlots: {type: integer, description: Sum of configured demand for compatible revisions in this pool.}
-        allocatedSlots: {type: integer, description: Slots allocated under the node-wide controller capacity.}
-        readySlots: {type: integer}
-        preparingSlots: {type: integer}
-        failedSlots:
-          type: integer
-          description: Current failed Pods plus failures cleaned by the controller in the last 15 seconds.
-        resources: {$ref: '#/components/schemas/WarmPoolResources'}
-        observedAt: {type: string, format: date-time}
-        stale: {type: boolean}
-      required: [poolId, requestedSlots, allocatedSlots, readySlots, preparingSlots, failedSlots, resources, observedAt, stale]
-    RevisionWarmStatus:
-      type: object
-      properties:
-        revisionId: {type: string}
-        generation: {type: integer}
-        observedGeneration: {type: integer}
-        desiredSlots: {type: integer}
-        syncStatus: {type: string, enum: [pending, applied, unsupported]}
-        error: {type: string}
-        observedAt: {type: string, format: date-time}
-        stale: {type: boolean}
-        pool:
-          allOf:
-          - {$ref: '#/components/schemas/WarmPoolStatus'}
-          nullable: true
-      required: [revisionId, generation, observedGeneration, desiredSlots, syncStatus, stale, pool]
-    RevisionRuntimeStatus:
-      type: object
-      properties:
-        revisionId: {type: string}
-        sandboxCount: {type: integer, nullable: true}
-        phases:
-          type: object
-          additionalProperties: {type: integer}
-        observedAt: {type: string, format: date-time}
-        stale: {type: boolean}
-        error: {type: string}
-        warmPool: {$ref: '#/components/schemas/RevisionWarmStatus'}
-      required: [revisionId, sandboxCount, phases, stale, warmPool]
-    TemplateRuntimeStatus:
-      type: object
-      properties:
-        templateId: {type: string}
-        revisions:
-          type: array
-          items: {$ref: '#/components/schemas/RevisionRuntimeStatus'}
-      required: [templateId, revisions]
     Archive:
       additionalProperties: false
       properties:
@@ -211,6 +57,9 @@ components:
           type: string
         id:
           type: string
+        image:
+          type: string
+          description: Immutable source registry image. Older archives may only record imageId.
         imageId:
           type: string
         manifestVersion:
@@ -219,15 +68,6 @@ components:
         portable:
           type: boolean
         profileId:
-          type: string
-        templateId:
-          type: string
-        revisionId:
-          type: string
-          description: Immutable template revision pinned to this Box.
-        templateName:
-          type: string
-        templateVersion:
           type: string
         sha256:
           type: string
@@ -238,10 +78,6 @@ components:
       required:
       - id
       - sourceBoxId
-      - templateId
-      - revisionId
-      - templateName
-      - templateVersion
       - profileId
       - imageId
       - portable
@@ -298,30 +134,18 @@ components:
           pattern: '^[a-z0-9]([-a-z0-9]{0,53}[a-z0-9])?$'
         image:
           type: string
+          description: Immutable source registry image.
         imageId:
           type: string
+          description: Image identity actually used by the runtime provider.
         operationId:
           type: string
         ownerKey:
           type: string
         profileId:
           type: string
-          description: Read-only resolved provenance from the pinned template.
-        templateId:
-          type: string
-        revisionId:
-          type: string
-          description: Immutable template revision pinned to this Box.
-        templateName:
-          type: string
-        templateVersion:
-          type: string
         resourceVersion:
           type: integer
-        harnessRevision:
-          type: string
-          pattern: '^[0-9a-f]{64}$'
-          description: Harness release pinned for this Box by its template revision.
         observedAt:
           description: Time of the latest runtime observation. Omitted means no runtime observation has completed yet.
           format: date-time
@@ -347,10 +171,6 @@ components:
       - id
       - ownerKey
       - profileId
-      - templateId
-      - revisionId
-      - templateName
-      - templateVersion
       - phase
       - generation
       - resourceVersion
@@ -462,24 +282,6 @@ components:
         mountedGuest:
           type: boolean
           description: The node-published Guest is mounted into the source image.
-        mountedWorkloadSetup:
-          type: boolean
-          description: The profile installs a protected setup entry from the selected workload release before starting the agent.
-        mountedReleaseTools:
-          type: boolean
-          description: Supports profile-admitted protected executables from a read-only workload release.
-        platformReleases:
-          type: boolean
-          description: Independent per-Box platform tools on the shared read-only mount.
-        workloadReleases:
-          type: boolean
-        workloadHotSwitch:
-          type: boolean
-          description: >-
-            Profile explicitly admits the workload control protocol. Guest readiness and process rollback are pending.
-            When a writable debug host path is configured, it and the selector directory under Kubernetes nodeBase
-            or local-runsc dataDir must be canonical, disjoint absolute host paths. Cellbox checks equality and
-            parent-child overlap lexically. Operators must use the real host paths and avoid symlink and bind-mount aliases.
         sharedDirectory:
           type: boolean
           description: A profile-owned shared directory is mounted read-only at /var/lib/cellbox/shared.
@@ -516,14 +318,11 @@ components:
       type: object
     CreateBox:
       additionalProperties: false
-      oneOf:
-      - required: [templateId]
-      - required: [revisionId]
       properties:
         roles:
           type: array
           items: {type: string}
-          description: Select only roles allowed by the operator for this client, Box ID and revision. Omit to use the binding default or pass an empty array to opt out.
+          description: Select only roles allowed by the operator for this client, Box ID and image. Omit to use the binding default or pass an empty array to opt out.
         httpService:
           $ref: '#/components/schemas/HTTPService'
         staged:
@@ -550,14 +349,16 @@ components:
           maxLength: 256
           minLength: 1
           type: string
-        templateId:
+        image:
           type: string
           minLength: 1
-        revisionId:
+          description: Docker registry image reference. The server resolves it to an immutable digest.
+        profileId:
           type: string
           minLength: 1
-      description: Choose exactly one of templateId (resolves current stable revision at admission) or revisionId (pins an explicit revision). Caller-selected box IDs use lowercase DNS-label syntax and are unique across clients for their full lifetime, including after purge; duplicate IDs return 409 CONFLICT.
-      required: [ownerKey]
+          description: Runtime profile. Omit for the configured default or the sole available profile.
+      description: Create a Box from an image. Caller-selected IDs are permanently unique across clients.
+      required: [image, ownerKey]
       type: object
     HTTPService:
       type: object
@@ -713,30 +514,9 @@ components:
       - uid
       - gid
       type: object
-    HarnessRelease:
-      type: object
-      required: [image, harnessRevision, profileId, importedAt, templates]
-      properties:
-        image: {type: string}
-        harnessRevision: {type: string, description: SHA-256 of the installed Harness archive}
-        profileId: {type: string}
-        importedAt: {type: string, format: date-time}
-        templates:
-          type: array
-          items:
-            type: object
-            required: [templateId, templateName, revisionId, version, status]
-            properties:
-              templateId: {type: string}
-              templateName: {type: string}
-              revisionId: {type: string}
-              version: {type: string}
-              status: {type: string}
     Operation:
-      description: An accepted runtime operation or a template build. Interrupted work after restart is reported failed with UNKNOWN_OUTCOME and is not rerun.
-      oneOf:
-      - $ref: '#/components/schemas/RuntimeOperation'
-      - $ref: '#/components/schemas/TemplateBuildOperation'
+      description: An accepted runtime operation. Interrupted work after restart is reported failed with UNKNOWN_OUTCOME and is not rerun.
+      $ref: '#/components/schemas/RuntimeOperation'
     RuntimeOperation:
       additionalProperties: false
       properties:
@@ -756,30 +536,6 @@ components:
           $ref: '#/components/schemas/ErrorDetail'
       required: [id, kind, targetId, status, version, createdAt]
       type: object
-    TemplateBuildOperation:
-      additionalProperties: false
-      properties:
-        id: {type: string}
-        kind: {type: string, const: template-build}
-        targetId: {type: string}
-        status: {type: string, enum: [queued, running, cancelling, succeeded, failed, cancelled]}
-        stage: {type: string}
-        version: {type: integer}
-        input:
-          type: object
-          additionalProperties: true
-          description: Submitted build request. buildCommand may contain sensitive values and is returned verbatim.
-        createdAt: {type: string, format: date-time}
-        startedAt: {type: string, format: date-time}
-        finishedAt: {type: string, format: date-time}
-        updatedAt: {type: string, format: date-time}
-        result:
-          type: object
-          additionalProperties: {type: string}
-        error:
-          $ref: '#/components/schemas/ErrorDetail'
-      required: [id, kind, targetId, status, stage, version, input, createdAt, updatedAt]
-      type: object
     ErrorDetail:
       additionalProperties: false
       properties:
@@ -796,6 +552,7 @@ components:
           enum:
           - normal
           - resumable
+          - local
           type: string
         capabilities:
           $ref: '#/components/schemas/Capabilities'
@@ -805,12 +562,11 @@ components:
           type: number
         id:
           type: string
-        image:
-          type: string
         kind:
           enum:
           - docker-normal
           - k8s-resumable
+          - runsc-local
           type: string
         memoryMiB:
           minimum: 0
@@ -820,11 +576,13 @@ components:
           enum:
           - docker
           - resumable-k8s-pod
+          - local-runsc
           type: string
         runtime:
           enum:
           - docker
           - k8s
+          - runsc
           type: string
         workspace:
           type: string
@@ -834,7 +592,6 @@ components:
       - runtime
       - behavior
       - kind
-      - image
       - workspace
       - agent
       - cpu
@@ -843,15 +600,12 @@ components:
       type: object
     RestoreBox:
       additionalProperties: false
-      oneOf:
-      - required: [templateId]
-      - required: [revisionId]
-      description: Restore the archive into a new empty staged Kubernetes sandbox using its template or revision image and runtime configuration. The caller provisions credentials and explicitly activates it. A failed restore candidate is terminal and should be destroyed. Restore always creates a new HOME volume; homeVolumeId and mounts are not accepted. Docker returns UNSUPPORTED_CAPABILITY.
+      description: Restore workspace data into a fresh staged Box and HOME volume. The archive supplies the default image and profile. Activate explicitly after restore.
       properties:
         roles:
           type: array
           items: {type: string}
-          description: Select only roles allowed by the operator for this client, Box ID and revision. Omit to use the binding default or pass an empty array to opt out.
+          description: Select only roles allowed by the operator for this client, Box ID and image. Omit to use the binding default or pass an empty array to opt out.
         id:
           type: string
           minLength: 1
@@ -863,17 +617,19 @@ components:
         acceptImageChange:
           type: boolean
           default: false
-          description: Allow a portable archive to restore into a revision with a different image identity. Restore still requires a compatible guest agent identity.
+          description: Allow a portable archive to restore into a Box with a different image identity. Restore still requires a compatible guest agent identity.
         ownerKey:
           maxLength: 256
           minLength: 1
           type: string
-        templateId:
+        image:
           type: string
           minLength: 1
-        revisionId:
+          description: Image reference. Defaults to the image recorded in the archive.
+        profileId:
           type: string
           minLength: 1
+          description: Runtime profile. Defaults to the profile recorded in the archive.
       required: [ownerKey, archiveId]
       type: object
     ToolRequest:
@@ -1022,10 +778,8 @@ paths:
         style: form
         explode: true
       - in: query
-        name: templateId
-        schema: {type: string}
-      - in: query
-        name: revisionId
+        name: image
+        description: Filter by the immutable source image recorded on the Box.
         schema: {type: string}
       - in: query
         name: phase
@@ -1071,7 +825,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         "400":
-          description: homeVolumeId and a non-empty mounts list were both supplied, or a mount path is invalid.
+          description: Invalid image, profile selection or volume mount request.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -1592,7 +1346,7 @@ paths:
           $ref: '#/components/responses/Error'
     delete:
       summary: Release one completed proxy request
-      description: Idempotently remove an outstanding request. The idle interval starts when a request is released. Requests never expire automatically; if Traefik crashes or release cannot be confirmed, inspect outstanding requests and release an orphan only after confirming its business request has ended. Premature release can allow checkpointing an active request.
+      description: Idempotently remove an outstanding request. The idle interval starts when a request is released. Requests never expire automatically; if the gateway crashes or release cannot be confirmed, inspect outstanding requests and release an orphan only after confirming its business request has ended. Premature release can allow checkpointing an active request.
       operationId: releaseHTTPRequest
       responses:
         "204": {description: Request released or already absent}
@@ -1622,75 +1376,6 @@ paths:
         "200": { description: Application HTTP response }
         default:
           $ref: '#/components/responses/Error'
-  /v1/boxes/{id}/workload:
-    get:
-      operationId: getBoxWorkload
-      description: >-
-        Read persisted control-plane status. activeRevision is initially the template pin and is updated after Guest reconciliation.
-        idle records the initial selection. switching and rolling_back are nonterminal.
-        ready means the Guest confirmed the candidate and Cellbox published the selection.
-        failed includes the operation error. restored confirms rollback to the previous workload.
-        rollbackError gives the additional recovery failure and blocks further switches.
-        Communication failures leave the request nonterminal while Cellbox retries Guest reconciliation.
-        Query with requestId after a canceled request, timeout or lost response, and poll until terminal.
-        A 404 means no durable intent was found at the time of the query.
-      parameters:
-      - {in: path, name: id, required: true, schema: {type: string}}
-      - {in: query, name: requestId, schema: {type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$'}}
-      responses:
-        "200":
-          description: Persisted workload status
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/WorkloadStatus'}
-        default: {$ref: '#/components/responses/Error'}
-    put:
-      operationId: updateBoxWorkload
-      description: >-
-        Omit both expectedRevision and requestId for the legacy revision-only request and its 204 response.
-        On hot-switch profiles the legacy request can reuse or restart the pinned selection when it is still active.
-        Supplying either control field requires both fields and a valid revision.
-        Hot switching requires an explicitly enabled mounted profile with a pinned initial revision.
-        expectedRevision compares to activeRevision. A repeated requestId with the same target returns its persisted result.
-        A different target for the same requestId, a conflicting expectedRevision, or an unresolved operation returns 409.
-        The Guest preflights the explicit v1alpha2 candidate before stopping the old Supervisor.
-        The handoff can interrupt service. A candidate with cmd must create the file pointed to by CELLBOX_WORKLOAD_READY_FILE
-        within the readiness deadline. The Guest allocates a fresh path for every launch. An idle candidate is ready after its
-        managed settings are installed. Running health checks for a committed idle workload wait for the Guest
-        management port. Listening ports alone do not prove candidate readiness.
-        Initial pin activation retains the existing setup and launch contract. A revision committed by this protocol uses the
-        ready-file contract on subsequent starts.
-        A failed candidate is stopped, managed settings are restored, and the previous workload is restarted and verified.
-        A lost response or client cancellation can leave the outcome unknown to the caller. Use GET with requestId.
-        An unconfirmed attempt is reconciled to the previous selection unless Cellbox recorded a durable commit.
-        Once recorded, the commit is used for reconciliation across communication failures and restarts.
-      parameters:
-      - {in: path, name: id, required: true, schema: {type: string}}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [revision]
-              additionalProperties: false
-              properties:
-                revision: {type: string, pattern: '^[0-9a-f]{64}$'}
-                expectedRevision: {type: string, pattern: '^[0-9a-f]{64}$'}
-                requestId: {type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$'}
-      responses:
-        "200":
-          description: Existing requestId and target; current status of that request
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/WorkloadStatus'}
-        "202":
-          description: Intent persisted; inspect returned state and poll GET if nonterminal
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/WorkloadStatus'}
-        "204": {description: Legacy workload request started or reused}
-        default: {$ref: '#/components/responses/Error'}
   /v1/boxes/{id}/execs/stream:
     get:
       operationId: streamExec
@@ -2113,81 +1798,6 @@ paths:
         default:
           $ref: '#/components/responses/Error'
       summary: Get durable operation status
-  /v1/operations:
-    get:
-      operationId: listOperations
-      description: Lists catalog build operations from SQLite. Does not query Kubernetes.
-      parameters:
-      - in: query
-        name: templateId
-        schema: {type: string}
-      - in: query
-        name: status
-        schema: {type: string, enum: [queued, running, cancelling, succeeded, failed, cancelled]}
-      - in: query
-        name: limit
-        schema: {type: integer, minimum: 1, maximum: 500, default: 100}
-      - in: query
-        name: offset
-        schema: {type: integer, minimum: 0, default: 0}
-      responses:
-        "200":
-          description: Catalog build operations
-          content:
-            application/json:
-              schema:
-                type: array
-                items: {$ref: '#/components/schemas/Operation'}
-        default:
-          $ref: '#/components/responses/Error'
-      summary: List template build operations without Kubernetes access
-  /v1/operations/{id}/logs:
-    get:
-      operationId: getOperationLogs
-      parameters:
-      - in: path
-        name: id
-        required: true
-        schema: {type: string}
-      - in: query
-        name: offset
-        schema: {type: integer, minimum: 0, default: 0}
-      - in: query
-        name: limit
-        schema: {type: integer, minimum: 1, maximum: 1048576, default: 65536}
-      responses:
-        "200":
-          description: A bounded slice of the operation log; no streaming or follow mode.
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: false
-                required: [text, nextOffset, eof]
-                properties:
-                  text: {type: string}
-                  nextOffset: {type: integer}
-                  eof: {type: boolean}
-        default:
-          $ref: '#/components/responses/Error'
-      summary: Read a slice of operation logs
-  /v1/operations/{id}:cancel:
-    post:
-      operationId: cancelOperation
-      parameters:
-      - in: path
-        name: id
-        required: true
-        schema: {type: string}
-      responses:
-        "200":
-          description: Cancellation requested or operation already finished.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Operation'}
-        default:
-          $ref: '#/components/responses/Error'
-      summary: Request cancellation of a cancellable build operation
   /v1/operations/{id}/events:
     get:
       description: SSE event snapshot uses operation version as id. Reconnection sends
@@ -2225,304 +1835,3 @@ paths:
         default:
           $ref: '#/components/responses/Error'
       summary: List configured profiles without authentication
-  /v1/harness-releases:
-    get:
-      operationId: listHarnessReleases
-      summary: List imported Harness images and template revisions pinned to their contents
-      parameters:
-      - in: query
-        name: profileId
-        required: true
-        schema: {type: string}
-      responses:
-        "200":
-          description: Harness catalog for the requested runtime profile
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [profileId, repository, releases]
-                properties:
-                  profileId: {type: string}
-                  repository: {type: string}
-                  releases:
-                    type: array
-                    items: {$ref: '#/components/schemas/HarnessRelease'}
-        default:
-          $ref: '#/components/responses/Error'
-    post:
-      operationId: importHarnessRelease
-      summary: Install a Harness image from the profile's trusted repository
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [profileId, image]
-              properties:
-                profileId: {type: string}
-                image: {type: string, pattern: '@sha256:[a-f0-9]{64}$'}
-      responses:
-        "202":
-          description: Harness import operation
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/RuntimeOperation'}
-        default:
-          $ref: '#/components/responses/Error'
-  /v1/templates:
-    get:
-      operationId: listTemplates
-      summary: List template families from SQLite without Kubernetes access
-      responses:
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Template'
-        default:
-          $ref: '#/components/responses/Error'
-    post:
-      operationId: createTemplate
-      summary: Create a template family
-      description: Creates metadata in SQLite; does not query Kubernetes.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [name]
-              properties:
-                name:
-                  type: string
-                  pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$'
-                  maxLength: 80
-                description:
-                  type: string
-                  maxLength: 8192
-                defaultWarmSlots:
-                  type: integer
-                  minimum: 0
-                  maximum: 1024
-                  default: 0
-      responses:
-        "201":
-          description: Template created
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Template'
-        default:
-          $ref: '#/components/responses/Error'
-  /v1/templates/{id}:
-    parameters:
-    - in: path
-      name: id
-      required: true
-      schema:
-        type: string
-    get:
-      operationId: getTemplate
-      summary: Get a template family from SQLite
-      responses:
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Template'
-        default:
-          $ref: '#/components/responses/Error'
-    patch:
-      operationId: updateTemplate
-      summary: Update template metadata, default warm value (compatibility), or stable revision
-      description: Metadata only; does not query Kubernetes. expectedGeneration prevents lost updates.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [expectedGeneration]
-              properties:
-                expectedGeneration: {type: integer, minimum: 1}
-                description: {type: string, maxLength: 8192}
-                defaultWarmSlots: {type: integer, minimum: 0, maximum: 1024}
-                stableRevisionId:
-                  type: string
-                  description: Set to an empty string to clear the stable revision.
-      responses:
-        "200":
-          description: Updated template family
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Template'}
-        default:
-          $ref: '#/components/responses/Error'
-    delete:
-      operationId: deleteTemplate
-      summary: Delete an empty template family
-      description: Deletes only when it has no revisions or queued/running/cancelling builds; no Kubernetes reference check is performed.
-      responses:
-        "204":
-          description: Template deleted
-        default:
-          $ref: '#/components/responses/Error'
-  /v1/templates/{id}/revisions:
-    get:
-      operationId: listTemplateRevisions
-      description: Lists persisted revisions. Does not query Kubernetes or report runtime use counts.
-      parameters:
-      - in: path
-        name: id
-        required: true
-        schema: {type: string}
-      - in: query
-        name: userVersion
-        schema: {type: string}
-      responses:
-        "200":
-          description: Revisions ordered by creation time
-          content:
-            application/json:
-              schema:
-                type: array
-                items: {$ref: '#/components/schemas/TemplateRevision'}
-        default:
-          $ref: '#/components/responses/Error'
-      summary: List template revisions
-    post:
-      operationId: buildTemplateRevision
-      description: Queues a revision from a resolved immutable base image. Mounted Guest profiles use the source digest directly and reject buildCommand. Other build-capable profiles can prepare a derived image. Each submission creates an independent operation.
-      parameters:
-      - in: path
-        name: id
-        required: true
-        schema: {type: string}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [userVersion, baseImage, profileId]
-              properties:
-                userVersion: {type: string, minLength: 1, maxLength: 80}
-                baseImage: {type: string, minLength: 1}
-                profileId: {type: string, minLength: 1}
-                buildCommand: {type: string, maxLength: 65536}
-                runCommand: {type: string, maxLength: 65536, description: One literal docker run command parsed using the existing image run-command contract.}
-                harnessImage: {type: string, description: Immutable repository@sha256 reference within the profile's trusted harnessRepository. Installs the Harness into the shared mount and pins its bundle digest. Mutually exclusive with harnessRevision.}
-                harnessRevision: {type: string, pattern: '^[0-9a-f]{64}$', description: Selects an already published release. AgentConfiguration agents.cellbox.io/v1alpha2 supports optional spec.cmd argv (a release-relative executable whose file and every directory from the release root have execute bits for owner and group and other and no extended access ACL; absent or empty means idle; JSON-encoded argv is limited to 1048576 bytes) and optional distinct spec.agents.codex.port and spec.agents.claudeCode.port values from 1 to 65535. The cmd is a trusted product supervisor responsible for forwarding termination and waiting for its children. Cellbox stops the active cmd process group and observes the direct cmd exit; it does not recover descendants left after cmd exits or that leave the group. Ports declare local interfaces and do not start processes. v1alpha1 continues to use launch. Use either harnessRevision or harnessImage on a mounted Guest or local-runsc profile.}
-                platform: {type: string}
-                warmSlots: {type: integer, minimum: 0, maximum: 1024}
-      responses:
-        "202":
-          description: Build operation queued
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Operation'}
-        default:
-          $ref: '#/components/responses/Error'
-      summary: Build and register a new template revision
-  /v1/template-revisions/{id}:
-    parameters:
-    - in: path
-      name: id
-      required: true
-      schema: {type: string}
-    get:
-      operationId: getTemplateRevision
-      summary: Get a template revision from SQLite without Kubernetes access
-      responses:
-        "200":
-          description: Success
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/TemplateRevision'}
-        default:
-          $ref: '#/components/responses/Error'
-    patch:
-      operationId: updateTemplateRevision
-      summary: Update revision description, status, or the compatibility warm value
-      description: warmSlots is kept for compatibility and no longer creates warm-pool demand; demand is derived from the checkpoints that exist on the node. The value is only reported back as desiredSlots. expectedGeneration is required.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [expectedGeneration]
-              properties:
-                expectedGeneration: {type: integer, minimum: 1}
-                description: {type: string, maxLength: 8192}
-                status: {type: string, enum: [active, retired]}
-                warmSlots: {type: integer, minimum: 0, maximum: 1024}
-      responses:
-        "200":
-          description: Updated revision metadata
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/TemplateRevision'}
-        default:
-          $ref: '#/components/responses/Error'
-  /v1/template-revisions/{id}/warm-pool:
-    get:
-      operationId: getRevisionWarmPool
-      summary: Get the latest observed warm-pool status
-      description: |
-        Desired revision configuration is read from SQLite and the latest controller
-        observation held by the provider is returned. This request does not query
-        Kubernetes. Compatible revisions can share a pool. observedAt and stale
-        describe the runtime observation; pool is null when no pool is associated.
-        Resource values are configured requests/limits, not measured usage. Do not
-        sum resources across revisions without deduplicating by poolId.
-      parameters:
-      - in: path
-        name: id
-        required: true
-        schema: {type: string}
-      responses:
-        "200":
-          description: Latest warm-pool observation
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/RevisionWarmStatus'}
-        default:
-          $ref: '#/components/responses/Error'
-  /v1/templates/{id}/runtime:
-    get:
-      operationId: getTemplateRuntime
-      summary: Get current sandbox usage and observed warm-pool status for template revisions
-      description: |
-        Sandbox usage is read for this request from the Kubernetes resource inventory
-        (without listing Pods), or from SQLite for Docker. Warm-pool status comes from
-        the latest provider-held controller observation; desired configuration is
-        read from SQLite. On inventory failure sandboxCount is null and stale is true.
-        Check observedAt and stale before using either observation.
-      parameters:
-      - in: path
-        name: id
-        required: true
-        schema: {type: string}
-      responses:
-        "200":
-          description: Current inventory result and latest warm-pool observation
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/TemplateRuntimeStatus'}
-        default:
-          $ref: '#/components/responses/Error'
-security: []
-servers:
-- description: Local default; use TLS for remote deployment
-  url: http://127.0.0.1:8090

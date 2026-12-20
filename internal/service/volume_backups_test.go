@@ -147,8 +147,8 @@ func TestVolumeBackupRejectsRunningSharedBoxAndSerializesOnlyItsVolume(t *testin
 	if _, err := f.service.backupVolume("client-a", volume.ID); err == nil {
 		t.Fatal("submitted a second backup")
 	}
-	_, err = f.service.create("client-a", createRequest{ID: "new-writer", OwnerKey: volume.OwnerKey,
-		TemplateID: f.template(t), HomeVolumeID: volume.ID}, "", false)
+	_, err = f.service.create(t.Context(), "client-a", createRequest{ID: "new-writer", OwnerKey: volume.OwnerKey,
+		Image: fixtureImage, HomeVolumeID: volume.ID}, "", false)
 	if err == nil {
 		t.Fatal("created a new writer during backup")
 	}

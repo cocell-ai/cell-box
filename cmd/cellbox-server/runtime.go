@@ -20,7 +20,6 @@ import (
 	"github.com/cocell-ai/cell-box/internal/runtimecontrol"
 	"github.com/cocell-ai/cell-box/internal/service"
 	"github.com/cocell-ai/cell-box/internal/telemetry"
-	"github.com/cocell-ai/cell-box/internal/warmtemplates"
 	core "k8s.io/api/core/v1"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -120,10 +119,10 @@ func (o nodeOptions) validate(config service.Config) error {
 	return nil
 }
 
-// newRuntime wires the same client, event source and desired-config reader into both sides.
+// newRuntime wires the same client and event source into both sides.
 // The manager has no separate leader election: the process lease already fences
 // HTTP handlers, recovery workers, lifecycle work and warm pool maintenance.
-func newRuntime(kube *rest.Config, options nodeOptions, readDesired func(context.Context) ([]warmtemplates.Template, string, error), workloadHealth func(context.Context, string) boxprovider.WorkloadHealth) (*resumable.Provider, manager.Manager, *node.Backend, error) {
+func newRuntime(kube *rest.Config, options nodeOptions) (*resumable.Provider, manager.Manager, *node.Backend, error) {
 	p, err := resumable.NewForConfig(kube)
 	if err != nil {
 		return nil, nil, nil, errors.New("cannot initialize Kubernetes provider")
@@ -193,10 +192,10 @@ func newRuntime(kube *rest.Config, options nodeOptions, readDesired func(context
 	if err = mgr.Add(&runtimecontrol.Synchronizer{Client: local}); err != nil {
 		return nil, nil, nil, err
 	}
-	if err = mgr.Add(&controller.HealthChecker{Reconciler: r, Namespace: options.Namespace, WorkloadHealth: workloadHealth}); err != nil {
+	if err = mgr.Add(&controller.HealthChecker{Reconciler: r, Namespace: options.Namespace}); err != nil {
 		return nil, nil, nil, err
 	}
-	r.WarmPool = &controller.WarmPool{Reconciler: r, Namespace: options.Namespace, Size: options.WarmPoolSize, ReadDesired: readDesired, PublishObservation: p.SetWarmSnapshot}
+	r.WarmPool = &controller.WarmPool{Reconciler: r, Namespace: options.Namespace, Size: options.WarmPoolSize}
 	if err = mgr.Add(r.WarmPool); err != nil {
 		return nil, nil, nil, err
 	}
@@ -226,22 +225,7 @@ func serveUnified(parent context.Context, config service.Config, dockerBinary st
 	var app *service.Service
 	if options.Node != "" {
 		options.RemoteSandboxProfiles = config.RemoteSandboxProfiles
-		p, m, b, err := newRuntime(kube, options, func(ctx context.Context) ([]warmtemplates.Template, string, error) {
-			if app == nil {
-				return nil, "", errors.New("template store is not initialized")
-			}
-			desired, err := app.DesiredWarmTemplates(ctx)
-			if err != nil {
-				return nil, "", err
-			}
-			records, _, err := resumable.BuildWarmTemplates(options.Namespace, desired)
-			return records, service.WarmDesiredHash(desired), err
-		}, func(ctx context.Context, id string) boxprovider.WorkloadHealth {
-			if app == nil {
-				return boxprovider.WorkloadHealth{}
-			}
-			return app.WorkloadHealth(ctx, id)
-		})
+		p, m, b, err := newRuntime(kube, options)
 		if err != nil {
 			return err
 		}

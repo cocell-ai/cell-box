@@ -271,7 +271,7 @@ func TestPortableArchiveRestoreAcrossImagesRequiresOptIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := sha256.Sum256(payload)
-	archive := Archive{ID: archiveID, SourceBoxID: "deleted-source", ImageID: "registry.example/source@sha256:" + strings.Repeat("a", 64), Agent: f.config.Profiles[0].Guest.Agent, SHA256: hex.EncodeToString(h[:]), Size: int64(len(payload)), Portable: true}
+	archive := Archive{ID: archiveID, SourceBoxID: "deleted-source", ProfileID: f.config.Profiles[0].ID, Image: "registry.example/source@sha256:" + strings.Repeat("b", 64), ImageID: "registry.example/source@sha256:" + strings.Repeat("a", 64), Agent: f.config.Profiles[0].Guest.Agent, SHA256: hex.EncodeToString(h[:]), Size: int64(len(payload)), Portable: true}
 	if err := f.service.store.Write(context.Background(), func(tx *storeTx) error {
 		return tx.PutArchive(archiveRecord{Archive: archive, ClientID: "client-a"})
 	}); err != nil {
@@ -299,9 +299,18 @@ func TestPortableArchiveRestoreAcrossImagesRequiresOptIn(t *testing.T) {
 	f.provider.mu.Lock()
 	f.provider.guestURL = guest.URL
 	f.provider.mu.Unlock()
-	templateID := f.template(t)
-	request := map[string]any{"templateId": templateID, "ownerKey": "portable-target", "archiveId": archiveID}
-	status, body := f.call(t, "POST", "/v1/boxes:restore", testClientToken, "restore-needs-optin", request)
+	status, body := f.call(t, "POST", "/v1/boxes:restore", testClientToken, "", map[string]any{
+		"ownerKey": "same-image", "archiveId": archiveID,
+	})
+	wantStatus(t, status, 202, body)
+	same := decodeResponse[Operation](t, body)
+	f.waitOperation(t, same.ID, "succeeded")
+	record, err := f.service.store.BoxRecord(same.TargetID)
+	if err != nil || record.Box.Image != archive.Image || record.Box.ImageID != archive.ImageID || record.Box.ProfileID != archive.ProfileID {
+		t.Fatalf("restore did not pin the archived images and profile: %+v, %v", record.Box, err)
+	}
+	request := map[string]any{"image": fixtureImage, "ownerKey": "portable-target", "archiveId": archiveID}
+	status, body = f.call(t, "POST", "/v1/boxes:restore", testClientToken, "restore-needs-optin", request)
 	wantStatus(t, status, 409, body)
 	request["acceptImageChange"] = true
 	archive.Agent.UID++
@@ -342,8 +351,8 @@ func TestPortableArchiveRestoreAcrossImagesRequiresOptIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.Box.RevisionID == "" || b.Box.Image != b.Profile.Image {
-		t.Fatalf("restore did not retain the selected catalog revision: %+v", b)
+	if b.Box.Image == "" || b.Box.Image == archive.ImageID {
+		t.Fatalf("restore did not retain the selected target image: %+v", b)
 	}
 }
 

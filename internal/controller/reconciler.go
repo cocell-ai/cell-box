@@ -8,7 +8,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"path"
-	"path/filepath"
+
 	"reflect"
 	"regexp"
 	"strings"
@@ -18,7 +18,7 @@ import (
 	"github.com/cocell-ai/cell-box/internal/boxprovider"
 	"github.com/cocell-ai/cell-box/internal/guestapi"
 	"github.com/cocell-ai/cell-box/internal/homevolume"
-	"github.com/cocell-ai/cell-box/internal/pathguard"
+
 	"github.com/cocell-ai/cell-box/internal/runtime"
 	"github.com/cocell-ai/cell-box/internal/runtimecontrol"
 	"github.com/cocell-ai/cell-box/internal/telemetry"
@@ -197,17 +197,9 @@ func hostVolumes(w *api.ResumablePod, nodeBases ...string) []core.Volume {
 		directory := core.HostPathDirectory
 		volumes = append(volumes, core.Volume{Name: mountVolumeName(mount, i), VolumeSource: core.VolumeSource{HostPath: &core.HostPathVolumeSource{Path: home, Type: &directory}}})
 	}
-	if w.Spec.WorkloadHotSwitch {
-		directory := core.HostPathDirectory
-		volumes = append(volumes, core.Volume{Name: "workload-selectors", VolumeSource: core.VolumeSource{HostPath: &core.HostPathVolumeSource{Path: path.Join(nodeBase, "workload-selectors"), Type: &directory}}})
-	}
 	if w.Spec.SharedReadOnlyHostPath != "" {
 		directory := core.HostPathDirectory
 		volumes = append(volumes, core.Volume{Name: "shared", VolumeSource: core.VolumeSource{HostPath: &core.HostPathVolumeSource{Path: w.Spec.SharedReadOnlyHostPath, Type: &directory}}})
-	}
-	if host := w.Spec.HarnessHostPath; host != "" {
-		directory := core.HostPathDirectory
-		volumes = append(volumes, core.Volume{Name: "harness", VolumeSource: core.VolumeSource{HostPath: &core.HostPathVolumeSource{Path: host, Type: &directory}}})
 	}
 	return volumes
 }
@@ -226,15 +218,8 @@ func hostMounts(w *api.ResumablePod) []core.VolumeMount {
 	for i, mount := range workloadMounts(w) {
 		mounts = append(mounts, core.VolumeMount{Name: mountVolumeName(mount, i), MountPath: mount.MountPath, ReadOnly: mount.ReadOnly})
 	}
-	if w.Spec.WorkloadHotSwitch {
-		mounts = append(mounts, core.VolumeMount{Name: "workload-selectors", MountPath: api.WorkloadSelectorMountPath, ReadOnly: true})
-	}
 	if w.Spec.SharedReadOnlyHostPath != "" {
 		mounts = append(mounts, core.VolumeMount{Name: "shared", MountPath: api.SharedMountPath, ReadOnly: true})
-	}
-	if w.Spec.HarnessHostPath != "" {
-		mounts = append(mounts, core.VolumeMount{Name: "harness", MountPath: api.SharedMountPath + "/harness", ReadOnly: true},
-			core.VolumeMount{Name: "shared", SubPath: "harness/boxes", MountPath: api.SharedMountPath + "/harness/boxes", ReadOnly: true})
 	}
 	return mounts
 }
@@ -297,9 +282,6 @@ func validate(w *api.ResumablePod, nodeBases ...string) error {
 			return fmt.Errorf("mounts must not be empty when specified")
 		}
 		for i, mount := range w.Spec.Mounts {
-			if w.Spec.WorkloadHotSwitch && api.WorkloadSelectorMountConflict(mount.MountPath) {
-				return fmt.Errorf("mount %d overlaps the workload selector", i)
-			}
 			if _, err := homevolume.Path(nodeBase, mount.UID); err != nil {
 				return fmt.Errorf("mount %d UID: %w", i, err)
 			}
@@ -333,9 +315,6 @@ func validate(w *api.ResumablePod, nodeBases ...string) error {
 	if host := w.Spec.GuestBinaryHostPath; host != "" && (!api.ValidGuestBinaryHostPath(host) || len(c.Command) != 1 || c.Command[0] != api.GuestBinaryMountPath) {
 		return fmt.Errorf("invalid Guest bootstrap mount or container entrypoint")
 	}
-	if !api.ValidHarnessMount(w.Spec.SharedReadOnlyHostPath, w.Spec.HarnessHostPath) {
-		return fmt.Errorf("invalid separate Harness mount")
-	}
 	if host := w.Spec.SharedReadOnlyHostPath; host != "" &&
 		(!path.IsAbs(host) || path.Clean(host) != host || host == "/" || len(host) > 4096 || strings.ContainsAny(host, "\x00\r\n")) {
 		return fmt.Errorf("sharedReadOnlyHostPath must be a clean absolute directory path other than /")
@@ -347,11 +326,6 @@ func validate(w *api.ResumablePod, nodeBases ...string) error {
 	if host := w.Spec.DebugReadWriteHostPath; host != "" {
 		if w.Spec.DebugReadOnlyHostPath != "" || !path.IsAbs(host) || path.Clean(host) != host || host == "/" || len(host) > 4096 || strings.ContainsAny(host, "\x00\r\n") {
 			return fmt.Errorf("debugReadWriteHostPath must be a clean absolute directory path other than /")
-		}
-		if w.Spec.WorkloadHotSwitch {
-			if err := pathguard.Disjoint(host, filepath.Join(nodeBase, "workload-selectors")); err != nil {
-				return fmt.Errorf("writable debug host path conflicts with workload selector: %w", err)
-			}
 		}
 	}
 	if c.ImagePullPolicy != core.PullNever && (c.ImagePullPolicy != core.PullIfNotPresent || !pullableImage.MatchString(c.Image)) {

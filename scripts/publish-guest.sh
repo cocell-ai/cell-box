@@ -1,5 +1,5 @@
 #!/bin/sh
-# Publish an operator-approved Guest via the same read-only shared mount as Harness releases.
+# Publish an operator-approved Guest via the read-only shared mount.
 set -eu
 if [ "$#" -ne 3 ]; then
   echo "usage: publish-guest.sh CELLBOX_CONTAINER_AGENT ED25519_PRIVATE_PEM SHARED_ROOT" >&2

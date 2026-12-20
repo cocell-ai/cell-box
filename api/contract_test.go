@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cocell-ai/cell-box/internal/catalog"
 	"github.com/cocell-ai/cell-box/internal/guestapi"
 	"github.com/cocell-ai/cell-box/internal/service"
 	"sigs.k8s.io/yaml"
@@ -29,19 +28,19 @@ func TestOpenAPIResponseShapesAndReferences(t *testing.T) {
 		t.Fatal("public contract must not promise or expose Idempotency-Key")
 	}
 	paths := doc["paths"].(map[string]any)
-	for endpoint, methods := range map[string][]string{"/v1/boxes": {"get", "post"}, "/v1/boxes/{id}:resume": {"post"}, "/v1/boxes/{id}:suspend": {"post"}, "/v1/boxes/{id}/archives": {"post"}, "/v1/boxes:restore": {"post"}, "/v1/archives": {"get"}, "/v1/archives/{id}": {"get", "delete"}, "/v1/archives/{id}/content": {"get"}, "/v1/templates/{id}/revisions": {"get", "post"}, "/v1/volumes": {"get", "post"}, "/v1/volumes/{id}": {"get", "delete"}} {
+	for endpoint, methods := range map[string][]string{"/v1/boxes": {"get", "post"}, "/v1/boxes/{id}:resume": {"post"}, "/v1/boxes/{id}:suspend": {"post"}, "/v1/boxes/{id}/archives": {"post"}, "/v1/boxes:restore": {"post"}, "/v1/archives": {"get"}, "/v1/archives/{id}": {"get", "delete"}, "/v1/archives/{id}/content": {"get"}, "/v1/volumes": {"get", "post"}, "/v1/volumes/{id}": {"get", "delete"}} {
 		for _, method := range methods {
 			if path, ok := paths[endpoint].(map[string]any); !ok || path[method] == nil {
 				t.Errorf("missing API contract: %s %s", method, endpoint)
 			}
 		}
 	}
-	for _, endpoint := range []string{"/v1/boxes/{id}:ensure-running", "/v1/boxes/{id}:reconcile", "/v1/boxes/{id}:upgrade", "/v1/boxes/{id}:rebuild", "/v1/boxes/{id}:freeze", "/v1/boxes/{id}:unfreeze", "/v1/boxes/{id}/leases", "/v1/leases/{id}", "/v1/routes", "/v1/images", "/v1/images:import", "/v1/images/{id}", "/v1/images/{id}/usage"} {
+	for _, endpoint := range []string{"/v1/boxes/{id}:ensure-running", "/v1/boxes/{id}:reconcile", "/v1/boxes/{id}:upgrade", "/v1/boxes/{id}:rebuild", "/v1/boxes/{id}:freeze", "/v1/boxes/{id}:unfreeze", "/v1/boxes/{id}/leases", "/v1/leases/{id}", "/v1/routes", "/v1/images", "/v1/images:import", "/v1/images/{id}", "/v1/images/{id}/usage", "/v1/boxes/{id}/workload", "/v1/harness-releases", "/v1/templates", "/v1/templates/{id}/revisions", "/v1/template-revisions/{id}"} {
 		if paths[endpoint] != nil {
 			t.Errorf("removed API must not appear in the public contract: %s", endpoint)
 		}
 	}
-	for endpoint, method := range map[string]string{"/v1/boxes": "post", "/v1/boxes/{id}:destroy": "post", "/v1/boxes/{id}:suspend": "post", "/v1/boxes/{id}:resume": "post", "/v1/boxes/{id}/archives": "post", "/v1/boxes:restore": "post", "/v1/templates/{id}/revisions": "post", "/v1/volumes": "post", "/v1/volumes/{id}": "delete"} {
+	for endpoint, method := range map[string]string{"/v1/boxes": "post", "/v1/boxes/{id}:destroy": "post", "/v1/boxes/{id}:suspend": "post", "/v1/boxes/{id}:resume": "post", "/v1/boxes/{id}/archives": "post", "/v1/boxes:restore": "post", "/v1/volumes": "post", "/v1/volumes/{id}": "delete"} {
 		operation := paths[endpoint].(map[string]any)[method].(map[string]any)
 		parameters, _ := operation["parameters"].([]any)
 		for _, parameter := range parameters {
@@ -98,7 +97,6 @@ func TestOpenAPIResponseShapesAndReferences(t *testing.T) {
 	}
 	types := map[string]any{
 		"Box": service.Box{}, "Volume": service.Volume{}, "Mount": service.Mount{}, "RuntimeOperation": service.Operation{},
-		"TemplateBuildOperation": catalog.Operation{}, "Template": catalog.Template{}, "TemplateRevision": catalog.Revision{},
 		"Execution": service.Execution{}, "Capabilities": service.Capabilities{},
 		"Archive": service.Archive{}, "Identity": guestapi.Identity{},
 		"ExecResult": guestapi.ExecResult{}, "FileEntry": guestapi.FileEntry{},
@@ -132,12 +130,11 @@ func TestOpenAPIResponseShapesAndReferences(t *testing.T) {
 		})
 	}
 	operation := schemas["Operation"].(map[string]any)
-	variants, ok := operation["oneOf"].([]any)
-	if !ok || len(variants) != 2 {
-		t.Fatalf("Operation must be a union of runtime and template build operation shapes: %#v", operation["oneOf"])
+	if operation["$ref"] != "#/components/schemas/RuntimeOperation" {
+		t.Fatalf("Operation must refer to the runtime operation: %#v", operation)
 	}
 	createBox := schemas["CreateBox"].(map[string]any)["properties"].(map[string]any)
-	for _, field := range []string{"id", "homeVolumeId", "mounts"} {
+	for _, field := range []string{"id", "image", "profileId", "homeVolumeId", "mounts"} {
 		if createBox[field] == nil {
 			t.Errorf("CreateBox is missing %s", field)
 		}

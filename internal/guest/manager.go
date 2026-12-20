@@ -92,19 +92,11 @@ func ServeManaged(cfg guestapi.Config, self string, staged bool) error {
 	}
 	defer ctl.Close()
 	go (&http.Server{Handler: http.HandlerFunc(m.launch), ReadHeaderTimeout: 5 * time.Second}).Serve(ctl)
-	if err := serveLocalTools(cfg, self, func() { m.mu.Lock(); m.busy++; m.mu.Unlock() }, func() { m.mu.Lock(); m.busy--; m.mu.Unlock() }); err != nil {
-		return err
-	}
 	if err := m.reconcile(); err != nil {
 		slog.Warn("Guest release unavailable at startup", "error", err)
 		if err = m.install(self, "embedded"); err != nil {
 			return err
 		}
-	}
-	tools := http.NewServeMux()
-	tools.HandleFunc("POST /v1/tools/{id}", func(w http.ResponseWriter, r *http.Request) { m.forward(w, r, true) })
-	if err := serveToolSocket(cfg, tools); err != nil {
-		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -141,11 +133,11 @@ func ServeManaged(cfg guestapi.Config, self string, staged bool) error {
 			}
 		}
 	}()
-	external := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { m.forward(w, r, false) })
+	external := http.HandlerFunc(m.forward)
 	return (&http.Server{Addr: fmt.Sprintf(":%d", guestapi.Port), Handler: external, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}).ListenAndServe()
 }
 
-func (m *guestManager) forward(w http.ResponseWriter, r *http.Request, tool bool) {
+func (m *guestManager) forward(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/__worker/ready" {
 		http.NotFound(w, r)
 		return
@@ -155,7 +147,7 @@ func (m *guestManager) forward(w http.ResponseWriter, r *http.Request, tool bool
 		m.change.RLock()
 		defer m.change.RUnlock()
 	}
-	busy := tool || r.Method == "GET" && r.URL.Path == guestapi.ExecStreamPath || r.Method == "POST" && (r.URL.Path == "/v1/exec" || strings.HasPrefix(r.URL.Path, "/v1/tools/")) ||
+	busy := r.Method == "GET" && r.URL.Path == guestapi.ExecStreamPath || r.Method == "POST" && (r.URL.Path == "/v1/exec" || strings.HasPrefix(r.URL.Path, "/v1/tools/")) ||
 		r.Method == "PUT" && (r.URL.Path == "/v1/files" || strings.HasPrefix(r.URL.Path, "/v1/credentials"))
 	m.mu.Lock()
 	g := m.current
@@ -175,13 +167,9 @@ func (m *guestManager) forward(w http.ResponseWriter, r *http.Request, tool bool
 	if busy {
 		defer func() { m.mu.Lock(); m.busy--; m.mu.Unlock() }()
 	}
-	r.Header.Del(localToolHeader)
 	r.Header.Del(workerBusyHeader)
 	if n > 0 && r.Method == "POST" && r.URL.Path == "/v1/quiesce" {
 		r.Header.Set(workerBusyHeader, "1")
-	}
-	if tool {
-		r.Header.Set(localToolHeader, "1")
 	}
 	if r.URL.Path == "/healthz" {
 		w.Header().Set("X-Cellbox-Guest-Revision", g.revision)
@@ -281,10 +269,7 @@ func (m *guestManager) install(binary, revision string) error {
 	socket := socketFile.Name()
 	socketFile.Close()
 	os.Remove(socket)
-	m.processMu.Lock()
-	pid := m.workloadPIDLocked()
-	m.processMu.Unlock()
-	input, err := json.Marshal(workerStart{m.cfg, m.staged, m.directory, socket, pid})
+	input, err := json.Marshal(workerStart{m.cfg, m.staged, m.directory, socket})
 	if err != nil {
 		return err
 	}
@@ -303,9 +288,6 @@ func (m *guestManager) install(binary, revision string) error {
 	g.proxy = &httputil.ReverseProxy{Director: func(r *http.Request) { r.URL.Scheme = "http"; r.URL.Host = "worker" }, Transport: g.transport}
 	client := &http.Client{Transport: g.transport, Timeout: 300 * time.Millisecond}
 	wait := 5 * time.Second
-	if m.cfg.WorkloadHotSwitch && !m.staged {
-		wait += workloadReadyTimeout + 6*time.Second
-	}
 	deadline := time.Now().Add(wait)
 	for time.Now().Before(deadline) && g.alive() {
 		res, e := client.Get("http://worker/__worker/ready")

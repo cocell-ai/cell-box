@@ -18,9 +18,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            sdk/go/go.mod
+          cache-dependency-path: go.sum
       - name: make check
         run: |
           export GOTMPDIR
@@ -38,3 +36,70 @@ jobs:
             trap 'sudo apparmor_parser -R "$profile"' EXIT
           fi
           GOFLAGS=-v make check
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    concurrency:
+      group: cellbox-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Build and verify the Linux release package
+        run: |
+          make package PACKAGE_NAME=cellbox-linux-amd64
+          (cd dist && sha256sum --check cellbox-linux-amd64.tar.gz.sha256)
+          mkdir "$RUNNER_TEMP/cellbox-release"
+          tar -xzf dist/cellbox-linux-amd64.tar.gz --strip-components=1 -C "$RUNNER_TEMP/cellbox-release"
+          cd "$RUNNER_TEMP/cellbox-release"
+          sha256sum --check SHA256SUMS
+          test -s skills/cellbox/SKILL.md
+      - name: Upload CI artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cellbox-linux-amd64
+          path: |
+            dist/cellbox-linux-amd64.tar.gz
+            dist/cellbox-linux-amd64.tar.gz.sha256
+          if-no-files-found: error
+      - name: Publish the server image and release package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/cellbox-server"
+          revision_image="$image:$GITHUB_SHA"
+          tag="cellbox-$GITHUB_SHA"
+          context="$RUNNER_TEMP/cellbox-release"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if ! docker pull "$revision_image"; then
+            docker build --platform linux/amd64 \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              -t "$revision_image" -f "$context/images/cellbox-server.Dockerfile" "$context"
+            docker push "$revision_image"
+          fi
+
+          if assets=$(gh release view "$tag" --json assets --jq '.assets[].name'); then
+            grep -Fxq cellbox-linux-amd64.tar.gz <<< "$assets"
+            grep -Fxq cellbox-linux-amd64.tar.gz.sha256 <<< "$assets"
+          else
+            gh release create "$tag" dist/cellbox-linux-amd64.tar.gz dist/cellbox-linux-amd64.tar.gz.sha256 \
+              --target "$GITHUB_SHA" --title "Cellbox ${GITHUB_SHA:0:12}" --generate-notes --latest=false
+          fi
+
+          master_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq '.object.sha')
+          if [[ "$master_sha" == "$GITHUB_SHA" ]]; then
+            docker tag "$revision_image" "$image:latest"
+            docker push "$image:latest"
+            gh release edit "$tag" --latest
+          fi

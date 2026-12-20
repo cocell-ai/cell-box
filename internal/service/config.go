@@ -3,20 +3,17 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"math"
+	"path"
+	"regexp"
+	"strings"
+
 	api "github.com/cocell-ai/cell-box/api/v1alpha1"
 	"github.com/cocell-ai/cell-box/internal/guestapi"
 	"github.com/cocell-ai/cell-box/internal/homevolume"
 	"github.com/cocell-ai/cell-box/internal/image"
 	"github.com/cocell-ai/cell-box/internal/objectstorage"
-	"github.com/cocell-ai/cell-box/internal/pathguard"
-	"io"
-	"math"
-	"path"
-	"path/filepath"
-	"regexp"
-	"strings"
-
-	"github.com/google/go-containerregistry/pkg/name"
 )
 
 var validName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$`)
@@ -110,7 +107,7 @@ func (c *Config) Validate() error {
 		// New resumable Boxes always persist HOME. Stored immutable profiles are
 		// decoded separately, so pre-upgrade Boxes retain their original layout.
 		p.PersistentHome = p.Provider == "resumable-k8s-pod" || p.Provider == "local-runsc"
-		if !immutableImage.MatchString(p.Image) || ((p.Provider == "resumable-k8s-pod" || p.Provider == "local-runsc") && !strings.Contains(p.Image, "@sha256:")) {
+		if p.Image != "" && (!immutableImage.MatchString(p.Image) || ((p.Provider == "resumable-k8s-pod" || p.Provider == "local-runsc") && !strings.Contains(p.Image, "@sha256:"))) {
 			return fmt.Errorf("profile image must be an immutable SHA256 reference; resumable and local-runsc providers require repository@sha256:digest")
 		}
 		for _, trusted := range p.TrustedToolImages {
@@ -154,36 +151,6 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("profile %s: %w", p.ID, err)
 			}
 		}
-		if root := p.Guest.Env[guestapi.PlatformReleasesEnv]; root != "" &&
-			(p.Guest.Env[guestapi.WorkloadReleasesEnv] == "" || !strings.HasPrefix(root, api.SharedMountPath+"/") || path.Clean(root) != root) {
-			return fmt.Errorf("platform releases require a directory on the shared workload mount")
-		}
-		if p.Guest.Env[guestapi.ReleaseToolsEnv] != "" && p.Guest.Env[guestapi.WorkloadReleasesEnv] == "" {
-			return fmt.Errorf("release tools require mounted workloads")
-		}
-		if p.Guest.Env[guestapi.WorkloadReleasesEnv] != "" && p.SharedReadOnlyHostPath == "" {
-			return fmt.Errorf("workload releases require the shared read-only mount")
-		}
-		if p.HarnessHostPath != "" && (p.Provider != "resumable-k8s-pod" || !api.ValidHarnessMount(p.SharedReadOnlyHostPath, p.HarnessHostPath) || p.Guest.Env[guestapi.WorkloadReleasesEnv] != api.SharedMountPath+"/harness") {
-			return fmt.Errorf("profile %s requires a separate protected Harness directory and a shared selection directory", p.ID)
-		}
-		if p.WorkloadHotSwitch && (!profileCapabilities(*p).WorkloadReleases || !strings.HasPrefix(p.Guest.Env[guestapi.WorkloadReleasesEnv], api.SharedMountPath+"/") || path.Clean(p.Guest.Env[guestapi.WorkloadReleasesEnv]) != p.Guest.Env[guestapi.WorkloadReleasesEnv]) {
-			return fmt.Errorf("profile %s workloadHotSwitch requires a mounted workload release directory", p.ID)
-		}
-		if p.HarnessRepository != "" {
-			repository, err := name.NewRepository(p.HarnessRepository, name.StrictValidation)
-			if err != nil {
-				return fmt.Errorf("profile %s harnessRepository must be a fully qualified registry repository", p.ID)
-			}
-			root := p.Guest.Env[guestapi.WorkloadReleasesEnv]
-			if !strings.HasPrefix(root, api.SharedMountPath+"/") || path.Clean(root) != root || p.SharedReadOnlyHostPath == "" {
-				return fmt.Errorf("profile %s harnessRepository requires a workload release directory in the shared mount", p.ID)
-			}
-			p.HarnessRepository = repository.Name()
-		}
-		if p.Guest.HarnessRevision != "" {
-			return fmt.Errorf("profile %s harnessRevision must be set on a template revision", p.ID)
-		}
 		if p.SharedReadOnlyHostPath != "" {
 			if (p.Provider != "resumable-k8s-pod" && p.Provider != "local-runsc") || !path.IsAbs(p.SharedReadOnlyHostPath) ||
 				path.Clean(p.SharedReadOnlyHostPath) != p.SharedReadOnlyHostPath || p.SharedReadOnlyHostPath == "/" ||
@@ -207,9 +174,6 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("profile %s debugReadWriteHostPath requires a resumable Kubernetes or local-runsc provider and a valid absolute path", p.ID)
 			}
 		}
-		if err := validateSelectorIsolation(*c, *p); err != nil {
-			return fmt.Errorf("profile %s: %w", p.ID, err)
-		}
 		if p.Guest.DebugHome != "" {
 			return fmt.Errorf("profile %s debugHome is managed by Cellbox", p.ID)
 		}
@@ -231,6 +195,9 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("agent must be non-root and distinct from debug; root debug requires UID/GID zero")
 		}
 
+	}
+	if c.DefaultProfileID != "" && !profiles[c.DefaultProfileID] {
+		return fmt.Errorf("unknown default profile %q", c.DefaultProfileID)
 	}
 	for id, seconds := range c.RemoteSandboxIdleSeconds {
 		if validateResourceID(id) != nil || seconds < 60 || seconds > 86400 {
@@ -258,14 +225,4 @@ func selectorBase(c Config, p Profile) string {
 		return homevolume.DefaultBase
 	}
 	return c.DataDir
-}
-
-func validateSelectorIsolation(c Config, p Profile) error {
-	if !p.WorkloadHotSwitch || p.DebugReadWriteHostPath == "" {
-		return nil
-	}
-	if err := pathguard.Disjoint(p.DebugReadWriteHostPath, filepath.Join(selectorBase(c, p), "workload-selectors")); err != nil {
-		return fmt.Errorf("writable debug host path conflicts with workload selector: %w", err)
-	}
-	return nil
 }

@@ -15,18 +15,17 @@ import (
 var GroupVersion = schema.GroupVersion{Group: "cellbox.jingyugao.github.io", Version: "v1alpha1"}
 
 const (
-	Kind                      = "Cellbox"
-	Finalizer                 = "cellbox.jingyugao.github.io/cleanup"
-	OwnerLabel                = "cellbox.jingyugao.github.io/owner"
-	BoxIDLabel                = "cellbox.jingyugao.github.io/box-id"
-	ServingLabel              = "cellbox.jingyugao.github.io/serving"
-	TicketAnnotation          = "dev.gvisor.internal.recovery.ticket"
-	Gate                      = "cellbox.jingyugao.github.io/prepared"
-	RuntimeClass              = "runsc-recoverable"
-	DebugHostMountPath        = "/var/lib/cellbox/debug/host"
-	DebugHomeMountPath        = "/home/debug"
-	SharedMountPath           = "/var/lib/cellbox/shared"
-	WorkloadSelectorMountPath = "/var/lib/cellbox/workload-selectors"
+	Kind               = "Cellbox"
+	Finalizer          = "cellbox.jingyugao.github.io/cleanup"
+	OwnerLabel         = "cellbox.jingyugao.github.io/owner"
+	BoxIDLabel         = "cellbox.jingyugao.github.io/box-id"
+	ServingLabel       = "cellbox.jingyugao.github.io/serving"
+	TicketAnnotation   = "dev.gvisor.internal.recovery.ticket"
+	Gate               = "cellbox.jingyugao.github.io/prepared"
+	RuntimeClass       = "runsc-recoverable"
+	DebugHostMountPath = "/var/lib/cellbox/debug/host"
+	DebugHomeMountPath = "/home/debug"
+	SharedMountPath    = "/var/lib/cellbox/shared"
 	// GuestIdentityAnnotation holds the Box instance ID the Guest is bound to. It
 	// is not part of the container command line, so warm runtimes stay
 	// interchangeable between Boxes.
@@ -70,8 +69,6 @@ type Spec struct {
 	Container              core.Container     `json:"container"`
 	GuestBinaryHostPath    string             `json:"guestBinaryHostPath,omitempty"`
 	SharedReadOnlyHostPath string             `json:"sharedReadOnlyHostPath,omitempty"`
-	WorkloadHotSwitch      bool               `json:"workloadHotSwitch,omitempty"`
-	HarnessHostPath        string             `json:"harnessHostPath,omitempty"`
 	DebugReadOnlyHostPath  string             `json:"debugReadOnlyHostPath,omitempty"`
 	DebugReadWriteHostPath string             `json:"debugReadWriteHostPath,omitempty"`
 	PersistentHome         bool               `json:"persistentHome,omitempty"`

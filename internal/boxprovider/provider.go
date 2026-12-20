@@ -8,7 +8,6 @@ import (
 	api "github.com/cocell-ai/cell-box/api/v1alpha1"
 	"github.com/cocell-ai/cell-box/internal/guestapi"
 	"github.com/cocell-ai/cell-box/internal/inventory"
-	"time"
 )
 
 var ErrNotFound = errors.New("runtime not found")
@@ -19,26 +18,24 @@ var ErrNotReady = errors.New("current runtime is not ready")
 var ErrStaleVolume = errors.New("persistent volume identity changed")
 
 type Spec struct {
-	HTTPPort                 int // Optional business port exposed directly through a Kubernetes Service.
-	Inventory                json.RawMessage
-	BoxID                    string
-	Image                    string
-	Config                   guestapi.Config
-	GuestIdentity            string  // Routing identity the Guest is bound to; empty for providers that do not use one.
-	CPU                      float64 // Optional CPU limit; zero leaves it unset.
-	MemoryMiB                int64   // Optional memory limit; zero leaves it unset.
-	NodeName                 string
-	Namespace                string
-	GuestBinaryHostPath      string
-	WorkloadSelectorHostPath string
-	SharedReadOnlyHostPath   string
-	HarnessHostPath          string
-	DebugReadOnlyHostPath    string
-	DebugReadWriteHostPath   string
-	PersistentHome           bool
-	HomeVolumeUID            string
-	Mounts                   []api.VolumeMount
-	Staged                   bool // Start guest control, but hold the configured workload until activation.
+	HTTPPort               int // Optional business port exposed directly through a Kubernetes Service.
+	Inventory              json.RawMessage
+	BoxID                  string
+	Image                  string
+	Config                 guestapi.Config
+	GuestIdentity          string  // Routing identity the Guest is bound to; empty for providers that do not use one.
+	CPU                    float64 // Optional CPU limit; zero leaves it unset.
+	MemoryMiB              int64   // Optional memory limit; zero leaves it unset.
+	NodeName               string
+	Namespace              string
+	GuestBinaryHostPath    string
+	SharedReadOnlyHostPath string
+	DebugReadOnlyHostPath  string
+	DebugReadWriteHostPath string
+	PersistentHome         bool
+	HomeVolumeUID          string
+	Mounts                 []api.VolumeMount
+	Staged                 bool // Start guest control, but hold the configured workload until activation.
 }
 
 // VolumeSpec identifies a node-local persistent HOME volume. UID is allocated
@@ -103,51 +100,6 @@ type Provider interface {
 // ImageCacheProvider warms the runtime image store without creating a workload.
 type ImageCacheProvider interface {
 	CacheImage(context.Context, string, string, string) error // image, node, namespace
-}
-
-// WarmTemplate describes a reusable runtime configuration and its share of
-// the node-wide warm capacity.
-type WarmTemplate struct {
-	ID    string `json:"id"`
-	Slots int    `json:"slots"`
-	Spec  Spec   `json:"spec"`
-}
-
-// WarmPoolResources reports configured requests and limits for currently
-// allocated idle warm Pods. It does not report measured runtime usage.
-type WarmPoolResources struct {
-	CPURequestMilli    int64 `json:"cpuRequestMilli"`
-	CPULimitMilli      int64 `json:"cpuLimitMilli"`
-	MemoryRequestBytes int64 `json:"memoryRequestBytes"`
-	MemoryLimitBytes   int64 `json:"memoryLimitBytes"`
-}
-
-// WarmPoolObservation is a controller-published snapshot for one compatible
-// runtime fingerprint on one node.
-type WarmPoolObservation struct {
-	PoolID         string            `json:"poolId"`
-	TemplateIDs    []string          `json:"templateIds"`
-	DesiredHash    string            `json:"desiredHash"`
-	ObservedAt     time.Time         `json:"observedAt"`
-	Stale          bool              `json:"stale"`
-	RequestedSlots int               `json:"requestedSlots"`
-	AllocatedSlots int               `json:"allocatedSlots"`
-	ReadySlots     int               `json:"readySlots"`
-	PreparingSlots int               `json:"preparingSlots"`
-	FailedSlots    int               `json:"failedSlots"`
-	Resources      WarmPoolResources `json:"resources"`
-}
-
-type WarmSnapshot struct {
-	DesiredHash string                `json:"desiredHash"`
-	ObservedAt  time.Time             `json:"observedAt"`
-	Pools       []WarmPoolObservation `json:"pools"`
-}
-
-// WarmTemplateObserver reads controller snapshots; callers must not infer
-// zero usage when the snapshot is absent or stale.
-type WarmTemplateObserver interface {
-	ObserveWarmTemplates(context.Context, string, []string) (WarmSnapshot, error)
 }
 
 // FencedGuestProvider validates the execution while resolving its

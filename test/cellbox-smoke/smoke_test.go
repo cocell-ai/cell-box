@@ -16,38 +16,11 @@ import (
 	"time"
 
 	"github.com/cocell-ai/cell-box/internal/boxprovider"
-	"github.com/cocell-ai/cell-box/internal/catalog"
 	"github.com/cocell-ai/cell-box/internal/guestapi"
 	"github.com/cocell-ai/cell-box/internal/image"
 	"github.com/cocell-ai/cell-box/internal/providers/docker"
 	"github.com/cocell-ai/cell-box/internal/service"
 )
-
-type localImageBuilder struct {
-	image      string
-	command    []string
-	env        map[string]string
-	workingDir string
-}
-
-func (b localImageBuilder) Build(_ context.Context, in catalog.BuildInput, log io.Writer, stage func(string) error) (catalog.BuildResult, error) {
-	if err := stage("resolving"); err != nil {
-		return catalog.BuildResult{}, err
-	}
-	if _, err := fmt.Fprintf(log, "Using local Docker image %s\n", b.image); err != nil {
-		return catalog.BuildResult{}, err
-	}
-	if err := stage("building"); err != nil {
-		return catalog.BuildResult{}, err
-	}
-	return catalog.BuildResult{
-		ResolvedBaseImage: in.BaseImage,
-		Image:             b.image,
-		Command:           append([]string(nil), b.command...),
-		Env:               b.env,
-		WorkingDir:        b.workingDir,
-	}, nil
-}
 
 func TestDockerREST(t *testing.T) {
 	if os.Getenv("CELLBOX_DOCKER_SMOKE") != "1" {
@@ -89,7 +62,11 @@ func TestDockerREST(t *testing.T) {
 	cfg.Command = []string{"/workload", "serve"}
 	s, err := service.New(service.Config{
 		DataDir: filepath.Join(dir, "state"), StartupTimeoutSeconds: 20,
-		ClientID: "smoke", CatalogBuilder: localImageBuilder{image: prepared.ImageID, command: cfg.Command, env: cfg.Env, workingDir: cfg.Workspace},
+		ClientID: "smoke",
+		PrepareImage: func(_ context.Context, ref string, p service.Profile, _ service.Archive) (string, service.Profile, error) {
+			p.Image = prepared.ImageID
+			return ref, p, nil
+		},
 		Profiles: []service.Profile{{ID: "smoke", Provider: "docker", Image: prepared.ImageID, AutoTrustImportedImages: true, Guest: cfg}},
 	}, map[string]boxprovider.Provider{"docker": docker.New("docker")})
 	if err != nil {
@@ -142,36 +119,8 @@ func TestDockerREST(t *testing.T) {
 		}
 		return op
 	}
-	var template catalog.Template
-	if err := json.Unmarshal(call("POST", "/v1/templates", map[string]any{"name": "smoke", "description": "local Docker smoke"}, 201), &template); err != nil {
-		t.Fatal(err)
-	}
-	baseImage := "registry.example.test/smoke-base@sha256:" + strings.Repeat("a", 64)
-	buildRaw := call("POST", "/v1/templates/"+template.ID+"/revisions", map[string]any{
-		"userVersion": "local", "baseImage": baseImage, "profileId": "smoke",
-	}, 202)
-	var buildOp catalog.Operation
-	if err := json.Unmarshal(buildRaw, &buildOp); err != nil {
-		t.Fatal(err)
-	}
-	buildDeadline := time.Now().Add(30 * time.Second)
-	for buildOp.Status == "running" || buildOp.Status == "queued" {
-		if time.Now().After(buildDeadline) {
-			t.Fatal("template build operation timeout")
-		}
-		time.Sleep(50 * time.Millisecond)
-		if err := json.Unmarshal(call("GET", "/v1/operations/"+buildOp.ID, nil, 200), &buildOp); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if buildOp.Status != "succeeded" {
-		t.Fatalf("template build failed: %+v", buildOp.Error)
-	}
-	revisionID := buildOp.Result["revisionId"]
-	if revisionID == "" {
-		t.Fatalf("build operation omitted revisionId: %+v", buildOp)
-	}
-	createRaw := call("POST", "/v1/boxes", map[string]string{"revisionId": revisionID, "ownerKey": "source"}, 202)
+	sourceImage := "registry.example.test/smoke@sha256:" + strings.Repeat("a", 64)
+	createRaw := call("POST", "/v1/boxes", map[string]string{"image": sourceImage, "ownerKey": "source"}, 202)
 	var creating service.Operation
 	json.Unmarshal(createRaw, &creating)
 	t.Cleanup(func() {
@@ -188,7 +137,7 @@ func TestDockerREST(t *testing.T) {
 		return b
 	}
 	b := getBox(source)
-	if b.Phase != "running" || b.Generation != 1 || b.TemplateID != template.ID || b.RevisionID != revisionID {
+	if b.Phase != "running" || b.Generation != 1 || b.Image != sourceImage {
 		t.Fatalf("unexpected box %+v", b)
 	}
 	expectUnsupported := func(method, path string, body any) {
@@ -204,7 +153,7 @@ func TestDockerREST(t *testing.T) {
 		}
 	}
 	expectUnsupported("POST", "/v1/boxes", map[string]any{
-		"revisionId": revisionID, "ownerKey": "unsupported-docker-staged", "staged": true,
+		"image": sourceImage, "ownerKey": "unsupported-docker-staged", "staged": true,
 	})
 	for _, path := range []string{
 		"/v1/boxes/" + source + ":suspend",
@@ -213,9 +162,9 @@ func TestDockerREST(t *testing.T) {
 	} {
 		expectUnsupported("POST", path, map[string]any{"expectedGeneration": b.Generation})
 	}
-	expectUnsupported("POST", "/v1/boxes:restore", map[string]any{
-		"revisionId": revisionID, "ownerKey": "unsupported-docker-restore", "archiveId": "unused",
-	})
+	call("POST", "/v1/boxes:restore", map[string]any{
+		"image": sourceImage, "ownerKey": "unsupported-docker-restore", "archiveId": "unused",
+	}, http.StatusNotFound)
 	expectUnsupported("POST", "/v1/boxes/"+source+"/archives", nil)
 	expectUnsupported("POST", "/v1/boxes/"+source+"/tools/protected", map[string]any{
 		"args": []string{}, "timeoutMs": 1000,

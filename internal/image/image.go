@@ -15,7 +15,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -36,8 +35,6 @@ type Options struct {
 	Binary      string // Docker executable; empty uses docker.
 	Base        string
 	GuestBinary string // Statically linked Linux executable supplied by caller.
-	ProductDir  string // Optional regular-file tree installed at /opt/product.
-	Manifest    string // Optional regular JSON manifest installed at /opt/product/manifest.json.
 	Platform    string // Optional Docker platform, e.g. linux/amd64.
 }
 
@@ -121,25 +118,7 @@ func (b *Builder) Prepare(ctx context.Context, opts Options) (result Result, err
 	if err != nil {
 		return zero, fmt.Errorf("guest binary: %w", err)
 	}
-	productHash, files, err := hashTree(opts.ProductDir)
-	if err != nil {
-		return zero, fmt.Errorf("product payload: %w", err)
-	}
-	manifestHash := ""
-	if opts.Manifest != "" {
-		manifestHash, err = hashFile(opts.Manifest)
-		if err != nil {
-			return zero, fmt.Errorf("manifest: %w", err)
-		}
-		manifestBytes, readErr := os.ReadFile(opts.Manifest)
-		if readErr != nil || !json.Valid(manifestBytes) {
-			return zero, errors.New("manifest must be valid JSON")
-		}
-		if _, ok := files["manifest.json"]; ok {
-			return zero, errors.New("product payload already contains manifest.json")
-		}
-	}
-	keyBytes := sha256.Sum256([]byte(strings.Join([]string{ImageVersion, GuestProtocolVersion, base.ID, opts.Platform, guestHash, productHash, manifestHash}, "\n")))
+	keyBytes := sha256.Sum256([]byte(strings.Join([]string{ImageVersion, GuestProtocolVersion, base.ID, opts.Platform, guestHash, "", ""}, "\n")))
 	key := hex.EncodeToString(keyBytes[:])
 	tag := "cellbox-prepared:" + key
 	result = Result{Tag: tag, BaseID: base.ID, Key: key}
@@ -166,49 +145,6 @@ func (b *Builder) Prepare(ctx context.Context, opts Options) (result Result, err
 	if copiedHash, e := hashFile(filepath.Join(dir, "guest")); e != nil || copiedHash != guestHash {
 		return zero, errors.New("guest changed while preparing image")
 	}
-	if opts.ProductDir != "" {
-		if err = os.MkdirAll(filepath.Join(dir, "product"), 0700); err != nil {
-			return zero, err
-		}
-		for _, rel := range sortedKeys(files) {
-			src := filepath.Join(opts.ProductDir, filepath.FromSlash(rel))
-			dst := filepath.Join(dir, "product", filepath.FromSlash(rel))
-			if files[rel].IsDir() {
-				if err = os.MkdirAll(dst, 0700); err != nil {
-					return zero, err
-				}
-				continue
-			}
-			if err = os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
-				return zero, err
-			}
-			if err = copyRegular(src, dst, files[rel]); err != nil {
-				return zero, err
-			}
-		}
-		keys := sortedKeys(files)
-		for i := len(keys) - 1; i >= 0; i-- {
-			if files[keys[i]].IsDir() {
-				if err = os.Chmod(filepath.Join(dir, "product", filepath.FromSlash(keys[i])), files[keys[i]].Perm()); err != nil {
-					return zero, err
-				}
-			}
-		}
-		if copiedHash, _, e := hashTree(filepath.Join(dir, "product")); e != nil || copiedHash != productHash {
-			return zero, errors.New("product payload changed while preparing image")
-		}
-	}
-	if opts.Manifest != "" {
-		if err = os.MkdirAll(filepath.Join(dir, "product"), 0700); err != nil {
-			return zero, err
-		}
-		if err = copyRegular(opts.Manifest, filepath.Join(dir, "product", "manifest.json"), 0644); err != nil {
-			return zero, err
-		}
-		if copiedHash, e := hashFile(filepath.Join(dir, "product", "manifest.json")); e != nil || copiedHash != manifestHash {
-			return zero, errors.New("manifest changed while preparing image")
-		}
-	}
 	// Dockerfile FROM sha256:<image ID> is parsed as a repository tag. Give the
 	// resolved image a private, unique local name instead of resolving remotely.
 	var nonce [16]byte
@@ -229,9 +165,6 @@ func (b *Builder) Prepare(ctx context.Context, opts Options) (result Result, err
 	}()
 	// Fixed instructions prevent payload or base image names from injecting Dockerfile commands.
 	dockerfile := "FROM " + localBaseTag + "\nLABEL " + ManagedLabel + "=\"" + ImageVersion + "\" " + IdentityLabel + "=\"" + key + "\" " + GuestProtocolLabel + "=\"" + GuestProtocolVersion + "\"\nCOPY --chmod=0755 guest /opt/cellbox/bin/cellbox-container-agent\n"
-	if opts.ProductDir != "" || opts.Manifest != "" {
-		dockerfile += "COPY product/ /opt/product/\n"
-	}
 	if err = os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(dockerfile), 0600); err != nil {
 		return zero, err
 	}
@@ -327,73 +260,6 @@ func validateGuest(path string) error {
 		return fmt.Errorf("guest must support protocol version %s", GuestProtocolVersion)
 	}
 	return nil
-}
-func hashTree(root string) (string, map[string]os.FileMode, error) {
-	files := map[string]os.FileMode{}
-	if root == "" {
-		return "", files, nil
-	}
-	info, err := os.Lstat(root)
-	if err != nil {
-		return "", nil, err
-	}
-	if !info.IsDir() {
-		return "", nil, errors.New("product path is not a directory")
-	}
-	h := sha256.New()
-	err = filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if path == root {
-			return nil
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if d.Type()&os.ModeSymlink != 0 {
-			return fmt.Errorf("symlink forbidden: %s", rel)
-		}
-		if !d.IsDir() && !d.Type().IsRegular() {
-			return fmt.Errorf("special file forbidden: %s", rel)
-		}
-		mode := d.Type()
-		if info, err := d.Info(); err == nil {
-			mode = info.Mode()
-		} else {
-			return err
-		}
-		if mode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
-			return fmt.Errorf("special mode forbidden: %s", rel)
-		}
-		files[rel] = mode
-		return nil
-	})
-	if err != nil {
-		return "", nil, err
-	}
-	for _, rel := range sortedKeys(files) {
-		if files[rel].IsDir() {
-			fmt.Fprintf(h, "D%s\x00%04o\n", rel, files[rel].Perm())
-			continue
-		}
-		fh, err := hashFile(filepath.Join(root, filepath.FromSlash(rel)))
-		if err != nil {
-			return "", nil, err
-		}
-		fmt.Fprintf(h, "F%s\x00%04o\x00%s\n", rel, files[rel].Perm(), fh)
-	}
-	return hex.EncodeToString(h.Sum(nil)), files, nil
-}
-func sortedKeys(m map[string]os.FileMode) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
 func copyRegular(src, dst string, mode os.FileMode) error {
 	f, err := os.Open(src)

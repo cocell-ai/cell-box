@@ -99,6 +99,6 @@ kubectl --context "$CELLBOX_CONTEXT" -n "$CELLBOX_NAMESPACE" \
   port-forward --address 127.0.0.1 svc/cellbox-api 18092:8090
 ```
 
-In another terminal, set `CELLBOX_API_URL=http://127.0.0.1:18092`. Then follow the [REST quickstart](rest-quickstart.md) or the [Go SDK guide](go-sdk.md) to check build, create, exec, file access and suspend/resume. An existing port-forward may break when the Pod is replaced; start it again.
+In another terminal, set `CELLBOX_API_URL=http://127.0.0.1:18092`. Then follow the [REST quickstart](rest-quickstart.md) to check build, create, exec, file access and suspend/resume. An existing port-forward may break when the Pod is replaced; start it again.
 
 A Running `cellbox-server` Pod does not replace that functional check. A warm Pod whose business container has not started can show `ContainerCreating`. To decide whether warm-up is ready, read the fresh `readySlots` in the revision's `/warm-pool` status, which this process maintains. That readiness only means the slot is prepared for a resume; it says nothing about the health of the application.

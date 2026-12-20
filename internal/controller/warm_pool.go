@@ -2,8 +2,6 @@ package controller
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
@@ -11,10 +9,8 @@ import (
 	"time"
 
 	api "github.com/cocell-ai/cell-box/api/v1alpha1"
-	"github.com/cocell-ai/cell-box/internal/boxprovider"
 	"github.com/cocell-ai/cell-box/internal/homevolume"
 	"github.com/cocell-ai/cell-box/internal/runtimecontrol"
-	"github.com/cocell-ai/cell-box/internal/warmtemplates"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	core "k8s.io/api/core/v1"
@@ -36,38 +32,20 @@ type warmRuntime interface {
 	ReapWarm(context.Context, string, map[string]bool) error
 }
 
-// WarmPool has a node-wide bound, shared across compatible templates. It never
+// WarmPool has a node-wide bound, shared across compatible runtime configurations. It never
 // substitutes one image/configuration for another. A miss uses ordinary restore.
 // One extra slot is allowed while replacing a lease approaching its deadline.
 type WarmPool struct {
-	Reconciler         *Reconciler
-	Namespace          string
-	Size               int
-	ReadDesired        func(context.Context) ([]warmtemplates.Template, string, error)
-	PublishObservation func(warmtemplates.Snapshot)
-	mu                 sync.Mutex
-	cachedPods         []core.Pod
-	failureMu          sync.Mutex
-	failures           map[string]warmFailure
+	Reconciler *Reconciler
+	Namespace  string
+	Size       int
+	mu         sync.Mutex
+	cachedPods []core.Pod
 	// The reconcile loop owns retention and log throttling.
 	retained      map[string]retainedDemand
 	lastDemandLog time.Time
 	demandMu      sync.Mutex
 	lastDemand    map[string]warmDemand
-}
-
-type warmFailure struct {
-	fingerprint string
-	at          time.Time
-}
-
-func (p *WarmPool) recordFailure(uid, hash string) {
-	p.failureMu.Lock()
-	defer p.failureMu.Unlock()
-	if p.failures == nil {
-		p.failures = map[string]warmFailure{}
-	}
-	p.failures[uid] = warmFailure{fingerprint: hash, at: time.Now()}
 }
 
 func (*WarmPool) NeedLeaderElection() bool { return true }
@@ -209,18 +187,7 @@ func allocateWarmSlots(demands map[string]*warmDemand, budget int) (map[string]i
 }
 
 func (p *WarmPool) reconcile(ctx context.Context) error {
-	if p.ReadDesired == nil {
-		return fmt.Errorf("warm pool desired-template reader is required")
-	}
-	configured, desiredHash, err := p.ReadDesired(ctx)
-	if err != nil {
-		return fmt.Errorf("read warm template configuration: %w", err)
-	}
-	if desiredHash == "" {
-		return fmt.Errorf("warm template configuration hash is empty")
-	}
-	reconcileErr := p.reconcilePools(ctx)
-	return errors.Join(reconcileErr, p.publishSnapshot(ctx, configured, desiredHash))
+	return p.reconcilePools(ctx)
 }
 
 func (p *WarmPool) reconcilePools(ctx context.Context) (resultErr error) {
@@ -311,7 +278,7 @@ func (p *WarmPool) reconcilePools(ctx context.Context) (resultErr error) {
 		expired := (!deadline.IsZero() && time.Until(deadline) < warmLeaseMinRemaining) || (deadline.IsZero() && !pod.CreationTimestamp.IsZero() && time.Since(pod.CreationTimestamp.Time) > 90*time.Second)
 		if pod.DeletionTimestamp != nil || targets[hash] == 0 || expired || phase == "expired" || phase == "retired" || pod.Status.Phase == core.PodFailed || pod.Status.Phase == core.PodSucceeded {
 			if pod.Status.Phase == core.PodFailed || pod.Status.Phase == core.PodSucceeded {
-				p.recordFailure(string(pod.UID), hash)
+				ctrl.LoggerFrom(ctx).Info("warm pod terminated", "pod", pod.Name, "phase", pod.Status.Phase, "fingerprint", hash)
 			}
 			if err = p.removeIdle(ctx, pod); err != nil {
 				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("retire warm Pod %s: %w", pod.Name, err))
@@ -410,115 +377,6 @@ func (p *WarmPool) logDemand(ctx context.Context, now time.Time, keys []string, 
 		logger.Info("warm pool allocation", "fingerprint", hash, "checkpoints", d.checkpoints,
 			"requestedSlots", d.slots, "allocatedSlots", d.allocated, "unallocatedSlots", d.slots-d.allocated, "lastActiveAt", d.lastActiveAt.UTC())
 	}
-}
-
-func (p *WarmPool) publishSnapshot(ctx context.Context, configured []warmtemplates.Template, desiredHash string) error {
-	r := p.Reconciler
-	backend, ok := r.Runtime.(warmRuntime)
-	if !ok {
-		return fmt.Errorf("runtime does not support warm Pods")
-	}
-	type pool struct {
-		observation boxprovider.WarmPoolObservation
-	}
-	groups := map[string]*pool{}
-	for hash, d := range p.demandSnapshot() {
-		groups[hash] = &pool{observation: boxprovider.WarmPoolObservation{
-			PoolID: poolID(p.Namespace, r.NodeName, hash), DesiredHash: desiredHash, RequestedSlots: d.slots, AllocatedSlots: d.allocated,
-		}}
-	}
-	// Configured revisions no longer create demand; they only name the pool a
-	// revision's compatible checkpoints are served from.
-	for _, template := range configured {
-		if template.Spec.NodeName != r.NodeName {
-			continue
-		}
-		if entry := groups[warmFingerprint(&api.ResumablePod{Spec: template.Spec})]; entry != nil {
-			entry.observation.TemplateIDs = append(entry.observation.TemplateIDs, template.ID)
-		}
-	}
-	for _, entry := range groups {
-		sort.Strings(entry.observation.TemplateIDs)
-	}
-	pods, err := p.pods(ctx)
-	if err != nil {
-		return err
-	}
-	seenFailed := map[string]bool{}
-	for i := range pods {
-		pod := &pods[i]
-		if claimed, err := p.locallyClaimed(ctx, pod); err != nil {
-			return err
-		} else if claimed {
-			continue
-		}
-		if meta.GetControllerOf(pod) != nil || pod.DeletionTimestamp != nil {
-			continue
-		}
-		entry := groups[pod.Annotations[warmSpec]]
-		if entry == nil {
-			continue
-		}
-		if pod.Status.Phase == core.PodFailed || pod.Status.Phase == core.PodSucceeded {
-			entry.observation.FailedSlots++
-			seenFailed[string(pod.UID)] = true
-			continue
-		}
-		rc := pod.Spec.Containers
-		if len(rc) > 0 {
-			requests, limits := rc[0].Resources.Requests, rc[0].Resources.Limits
-			entry.observation.Resources.CPURequestMilli += requests.Cpu().MilliValue()
-			entry.observation.Resources.CPULimitMilli += limits.Cpu().MilliValue()
-			entry.observation.Resources.MemoryRequestBytes += requests.Memory().Value()
-			entry.observation.Resources.MemoryLimitBytes += limits.Memory().Value()
-		}
-		// A newly created gated Pod has no runtime ticket until RegisterWarm.
-		// This is normal preparation, not an observation failure.
-		if len(pod.Spec.SchedulingGates) > 0 {
-			entry.observation.PreparingSlots++
-			continue
-		}
-		phase, deadline, stateErr := backend.WarmState(ctx, pod)
-		if stateErr != nil {
-			return stateErr
-		}
-		if phase == "waiting" && time.Until(deadline) >= warmLeaseMinRemaining {
-			entry.observation.ReadySlots++
-		} else {
-			entry.observation.PreparingSlots++
-		}
-	}
-	p.failureMu.Lock()
-	for uid, failure := range p.failures {
-		if time.Since(failure.at) > 15*time.Second {
-			delete(p.failures, uid)
-			continue
-		}
-		if seenFailed[uid] {
-			continue
-		}
-		if entry := groups[failure.fingerprint]; entry != nil {
-			entry.observation.FailedSlots++
-		}
-	}
-	p.failureMu.Unlock()
-	observedAt := time.Now().UTC()
-	pools := make([]boxprovider.WarmPoolObservation, 0, len(groups))
-	for _, entry := range groups {
-		entry.observation.ObservedAt = observedAt
-		pools = append(pools, entry.observation)
-	}
-	sort.Slice(pools, func(i, j int) bool { return pools[i].PoolID < pools[j].PoolID })
-	if p.PublishObservation == nil {
-		return fmt.Errorf("warm pool observation publisher is required")
-	}
-	p.PublishObservation(warmtemplates.Snapshot{NodeName: r.NodeName, DesiredHash: desiredHash, ObservedAt: observedAt, Pools: pools})
-	return nil
-}
-
-func poolID(namespace, node, fingerprint string) string {
-	h := sha256.Sum256([]byte(namespace + "\x00" + node + "\x00" + fingerprint))
-	return hex.EncodeToString(h[:])
 }
 
 func (p *WarmPool) acquire(ctx context.Context, w *api.ResumablePod) (result *core.Pod, retErr error) {

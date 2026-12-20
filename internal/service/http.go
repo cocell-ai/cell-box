@@ -99,18 +99,13 @@ func (s *Service) Handler() http.Handler {
 	s.registerVolumes(mux)
 	s.registerVolumeBackups(mux)
 	s.registerVolumeExports(mux)
-	if s.catalog != nil {
-		s.catalog.Register(mux, clientID)
-		s.registerTemplateRuntime(mux)
-		s.registerHarnessReleases(mux)
-	}
 	mux.HandleFunc("POST /v1/boxes", func(w http.ResponseWriter, r *http.Request) {
 		var input createRequest
 		if err := decode(w, r, &input); err != nil {
 			fail(w, err)
 			return
 		}
-		op, err := s.create(clientID(r), input, "", false)
+		op, err := s.create(r.Context(), clientID(r), input, "", false)
 		if err != nil {
 			fail(w, err)
 			return
@@ -131,7 +126,7 @@ func (s *Service) Handler() http.Handler {
 			fail(w, apiError("INVALID_REQUEST", "archiveId is required"))
 			return
 		}
-		op, err := s.create(clientID(r), input.createRequest, input.ArchiveID, input.AcceptImageChange)
+		op, err := s.create(r.Context(), clientID(r), input.createRequest, input.ArchiveID, input.AcceptImageChange)
 		if err != nil {
 			fail(w, err)
 			return
@@ -203,16 +198,8 @@ func (s *Service) Handler() http.Handler {
 		}
 		writeJSON(w, 202, op)
 	})
-	mux.HandleFunc("PUT /v1/boxes/{id}/workload", s.updateWorkload)
-	mux.HandleFunc("GET /v1/boxes/{id}/workload", s.getWorkload)
 	mux.HandleFunc("GET /v1/execs/{id}", s.getExec)
-	mux.HandleFunc("GET /v1/operations/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if s.catalog != nil && strings.HasPrefix(r.PathValue("id"), "build-") {
-			s.catalog.ServeOperation(w, r)
-			return
-		}
-		s.getOperation(w, r)
-	})
+	mux.HandleFunc("GET /v1/operations/{id}", s.getOperation)
 	mux.HandleFunc("GET /v1/operations/{id}/events", s.operationEvents)
 	mux.HandleFunc("GET /v1/boxes/{id}/files", s.files)
 	mux.HandleFunc("PUT /v1/boxes/{id}/files", s.files)
@@ -226,6 +213,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/archives/{id}/content", s.archiveContent)
 	mux.HandleFunc("DELETE /v1/archives/{id}", s.deleteArchive)
 	api := s.scopeClient(mux)
+	mcpHandler := s.scopeClient(s.newMCPHandler(mux))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-s.ctx.Done():
@@ -236,6 +224,10 @@ func (s *Service) Handler() http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if r.URL.Path == "/healthz" {
 			writeJSON(w, 200, map[string]string{"status": "ok"})
+			return
+		}
+		if r.URL.Path == "/mcp" {
+			mcpHandler.ServeHTTP(w, r)
 			return
 		}
 		if !strings.HasPrefix(r.URL.Path, "/v1/") {
@@ -262,7 +254,7 @@ func (s *Service) listProfiles(w http.ResponseWriter, r *http.Request) {
 			}
 			out = append(out, map[string]any{"id": p.ID, "provider": p.Provider,
 				"runtime": runtime, "behavior": behavior, "kind": kind,
-				"image": p.Image, "workspace": p.Guest.Workspace, "agent": p.Guest.Agent,
+				"workspace": p.Guest.Workspace, "agent": p.Guest.Agent,
 				"cpu": p.CPU, "memoryMiB": p.MemoryMiB, "capabilities": profileCapabilities(p)})
 		}
 	}

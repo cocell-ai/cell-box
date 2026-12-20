@@ -1,6 +1,6 @@
 # Architecture and creation flow
 
-This page describes the architecture of the current single-node Kubernetes implementation, how a node is onboarded, and how a Box is created, suspended and resumed. For client examples see the [Go SDK](go-sdk.md) and the [REST quick start](rest-quickstart.md); for deployment commands see the [deployment guide](deployment.md). Terms are defined in [concepts](concepts.md).
+This page describes the architecture of the current single-node Kubernetes implementation, how a node is onboarded, and how a Box is created, suspended and resumed. For client examples see the [REST quick start](rest-quickstart.md); for deployment commands see the [deployment guide](deployment.md). Terms are defined in [concepts](concepts.md).
 
 ## 1. Nodes versus Boxes
 
@@ -20,7 +20,7 @@ This page describes the architecture of the current single-node Kubernetes imple
 
 ```mermaid
 flowchart TB
-    Client["Client / Go SDK"] -->|HTTP| API
+    Client["Client"] -->|HTTP| API
 
     subgraph Server["One cellbox-server process"]
         API["service: HTTP and async operations"] --> Provider["providers/resumable: runtime adapter"]
@@ -102,13 +102,12 @@ Background loops run in parallel with the HTTP handlers. Work on one Box is queu
 ```text
 Administrator configures a profile
   -> create a template
-  -> submit a build: base image + buildCommand + runCommand + profile
+  -> submit a build: Docker image + profile
   -> resolve the base image digest; BuildKit installs tools and injects the guest agent
   -> publish the image; store an immutable revision and a snapshot of the runtime configuration
   -> create from the revision directly, or point the template's stable revision at it first
 ```
 
-`buildCommand` runs in the build container and can install custom tools. It does not run again when a Box is created. `runCommand` is startup configuration input, parsed as literal `docker run ...` syntax; the server never runs a Docker command for it. The guest agent starts the business command, and the Kubernetes container's entry point is the injected agent.
 
 At creation, `templateId` resolves to the stable revision at that moment, while `revisionId` pins a specific revision. The resolved image digest, CPU, memory and guest configuration are stored in the Box's record, so later changes to the stable pointer do not affect existing Boxes. For revisions, tool updates and warm configuration see [usage](cellbox-usage.md).
 
@@ -238,7 +237,7 @@ resume
   -> service sees Running + GuestReady for this transition, then completes the operation
 ```
 
-Resume keeps the Box and the CR, but the Pod UID and the execution generation can change. After the operation, use the new handle returned by the SDK; with REST, query the Box again. Resume uses the checkpoint on the same node; there is no automatic cross-node migration.
+Resume keeps the Box and the CR, but the Pod UID and the execution generation can change. After the operation, query the Box again. Resume uses the checkpoint on the same node; there is no automatic cross-node migration.
 
 Resume completes differently from first creation. The node backend first confirms the execution identity through the CRI. It then calls the guest resume endpoint on the exact Pod IP, which reopens admission. After the controller commits the ready state for this transition, the service completes the operation from its in-process observation and does not poll guest `/healthz`. See [`launchNodeResume`](../internal/service/node_resume.go), [`waitNodeResume`](../internal/service/runtime_feed.go) and [`node.ResumeGuest`](../internal/node/resume_guest.go).
 
@@ -266,7 +265,7 @@ Source: [`controller.WarmPool`](../internal/controller/warm_pool.go), [warm stat
 The main path for commands and file operations is:
 
 ```text
-Client / SDK
+Client
   -> cellbox-server: validate the Box, generation and current execution identity
   -> provider: check CR, Pod and Service ownership; determine the current execution's Pod IP
   -> guest HTTP API

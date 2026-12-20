@@ -83,10 +83,6 @@ func Bootstrap(c guestapi.Config) error {
 		if _, ok := c.ToolHomes[t.spec.ID]; ok {
 			continue
 		}
-		// Release-native tools may have no image fallback. Validate the selected executable at invocation.
-		if releaseToolEnabled(c, t.spec.ID) {
-			continue
-		}
 		if err := checkImmutable(t.spec.Executable, true); err != nil {
 			return err
 		}
