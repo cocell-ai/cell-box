@@ -22,7 +22,7 @@ func (s *Service) openSandboxMCPClient(req *mcp.CallToolRequest) (string, error)
 }
 
 // Compatibility tools share the normal Guest admission and instance identity.
-// Every request is fenced again after checking that the Box is a compatibility Box.
+// Every request is fenced again after looking up the Box in its client namespace.
 func (s *Service) callOpenSandboxGuest(ctx context.Context, req *mcp.CallToolRequest, id string, connectIfMissing bool, method, path string, input, output any) error {
 	client, err := s.openSandboxMCPClient(req)
 	if err != nil {

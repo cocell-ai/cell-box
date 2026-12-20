@@ -68,13 +68,13 @@ No cluster? The [local quick start](docs/local-quickstart.md) runs Cellbox on on
 
 ## OpenSandbox MCP tools
 
-Connect a Streamable HTTP MCP client directly to the Cellbox Server's `/mcp`. The same endpoint exposes the native Cellbox tools and 18 tools based on the OpenSandbox 1.3.1 MCP contract:
+Connect a Streamable HTTP MCP client directly to the Cellbox Server's `/mcp`. This endpoint exposes 18 tools based on the OpenSandbox 1.3.1 MCP contract:
 
 - Sandbox management uses `sandbox_create`, `sandbox_connect`, `sandbox_get_info`, `sandbox_list`, `sandbox_renew`, and `sandbox_kill`.
 - Command execution uses `command_run`, `command_get_status`, `command_get_logs`, and `command_interrupt`.
 - Files and directories use `file_read`, `file_write`, `file_delete`, `file_search`, `file_create_directories`, `file_delete_directories`, `file_move`, and `file_replace_contents`.
 
-Use a compatibility sandbox ID from `sandbox_create` in the same client namespace for these calls. Its TTL persists across server restarts, and termination collects its HOME after the runtime is destroyed. Normal Cellbox Boxes use the native tools and keep their independent HOME until explicitly deleted. Compatibility commands and file operations run within the Box under the Guest Agent identity. Command status and log cursors belong to that Guest process.
+Use a sandbox ID in the same client namespace, including an existing Box created with REST. For a persistent project Box, supply `owner_key` to `sandbox_create` and omit `timeout_seconds`, `metadata`, and `extensions`. Find it with `sandbox_list` and `filter.owner_key`. Temporary Boxes have a TTL and their HOME is collected after termination. Persistent Boxes keep their HOME until explicit volume deletion. Command status and log cursors belong to the Guest Agent process.
 
 Compatibility creation uses configured registry credentials and limits. Per-request registry credentials and OpenSandbox network policy are unsupported.
 
