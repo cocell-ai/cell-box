@@ -168,7 +168,7 @@ func (s *Service) captureStoppedWorkspaceArchive(ctx context.Context, b boxRecor
 	if err = s.validateStoredCapture(ctx, id, size, digest); err != nil {
 		return Archive{}, err
 	}
-	a := Archive{ID: id, SourceBoxID: b.Box.ID, TemplateID: b.Box.TemplateID, RevisionID: b.Box.RevisionID, TemplateName: b.Box.TemplateName, TemplateVersion: b.Box.TemplateVersion, ProfileID: b.Box.ProfileID, ImageID: b.Box.ImageID,
+	a := Archive{ID: id, SourceBoxID: b.Box.ID, Image: b.Box.Image, ProfileID: b.Box.ProfileID, ImageID: b.Box.ImageID,
 		Agent: b.Profile.Guest.Agent, SHA256: digest, Size: size, Consistency: "workspace-best-effort", Portable: true,
 		CreatedAt: time.Now().UTC(), ManifestVersion: 1}
 	if err = s.store.Write(ctx, func(tx *storeTx) error { return tx.PutArchive(archiveRecord{Archive: a, ClientID: b.ClientID}) }); err != nil {

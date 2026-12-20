@@ -65,10 +65,10 @@ func TestRuntimeBoxInventoryFiltersAndPaginatesDeterministically(t *testing.T) {
 	f := newCoreFixture(t)
 	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	rows := []Box{
-		{ID: "box-c", TemplateID: "tpl-a", RevisionID: "rev-2", Phase: "running", CreatedAt: base.Add(2 * time.Second)},
-		{ID: "box-b", TemplateID: "tpl-a", RevisionID: "rev-1", Phase: "suspended", CreatedAt: base.Add(time.Second)},
-		{ID: "box-a", TemplateID: "tpl-a", RevisionID: "rev-1", Phase: "running", CreatedAt: base},
-		{ID: "box-other", TemplateID: "tpl-b", RevisionID: "rev-9", Phase: "running", CreatedAt: base},
+		{ID: "box-c", Image: "rev-2", Phase: "running", CreatedAt: base.Add(2 * time.Second)},
+		{ID: "box-b", Image: "rev-1", Phase: "suspended", CreatedAt: base.Add(time.Second)},
+		{ID: "box-a", Image: "rev-1", Phase: "running", CreatedAt: base},
+		{ID: "box-other", Image: "rev-9", Phase: "running", CreatedAt: base},
 	}
 	records := make([]inventory.Record, 0, len(rows))
 	for _, box := range rows {
@@ -77,28 +77,28 @@ func TestRuntimeBoxInventoryFiltersAndPaginatesDeterministically(t *testing.T) {
 	provider := &runtimeInventory{Provider: f.provider, rows: records}
 	f.service.providers["docker"] = provider
 
-	status, body := f.call(t, "GET", "/v1/boxes?templateId=tpl-a&phase=running&limit=1&offset=1", testClientToken, "", nil)
+	status, body := f.call(t, "GET", "/v1/boxes?phase=running&limit=1&offset=1", testClientToken, "", nil)
 	wantStatus(t, status, http.StatusOK, body)
 	got := decodeResponse[[]Box](t, body)
-	if len(got) != 1 || got[0].ID != "box-c" {
-		t.Fatalf("filtered page = %+v, want box-c: %s", got, body)
+	if len(got) != 1 || got[0].ID != "box-other" {
+		t.Fatalf("filtered page = %+v, want box-other: %s", got, body)
 	}
 
-	status, body = f.call(t, "GET", "/v1/boxes?revisionId=rev-1", testClientToken, "", nil)
+	status, body = f.call(t, "GET", "/v1/boxes?image=rev-1", testClientToken, "", nil)
 	wantStatus(t, status, http.StatusOK, body)
 	got = decodeResponse[[]Box](t, body)
 	if len(got) != 2 || got[0].ID != "box-a" || got[1].ID != "box-b" {
-		t.Fatalf("default sorted revision results = %+v", got)
+		t.Fatalf("default sorted image results = %+v", got)
 	}
 
 	// A known, authorized explicit ID remains a successful lookup even when
 	// additional filters exclude it. Missing or foreign IDs still return 404.
-	status, body = f.call(t, "GET", "/v1/boxes?id=box-a&templateId=tpl-b", testClientToken, "", nil)
+	status, body = f.call(t, "GET", "/v1/boxes?id=box-a&image=rev-9", testClientToken, "", nil)
 	wantStatus(t, status, http.StatusOK, body)
 	if got = decodeResponse[[]Box](t, body); len(got) != 0 {
 		t.Fatalf("ID/filter mismatch returned rows: %+v", got)
 	}
-	status, body = f.call(t, "GET", "/v1/boxes?id=missing&templateId=tpl-b", testClientToken, "", nil)
+	status, body = f.call(t, "GET", "/v1/boxes?id=missing&image=rev-9", testClientToken, "", nil)
 	wantStatus(t, status, http.StatusNotFound, body)
 	status, body = f.call(t, "GET", "/v1/boxes?id=box-a", otherClientToken, "", nil)
 	wantStatus(t, status, http.StatusNotFound, body)
@@ -114,7 +114,7 @@ func TestBoxInventoryPaginationRejectsInvalidParametersBeforeListing(t *testing.
 	for _, query := range []string{
 		"limit=0", "limit=501", "limit=abc", "limit=1&limit=2",
 		"offset=-1", "offset=abc", "offset=1&offset=2",
-		"templateId=", "templateId=a&templateId=b", "revisionId=", "phase=",
+		"image=", "image=a&image=b", "phase=", "templateId=old", "revisionId=old",
 	} {
 		status, body := f.call(t, "GET", "/v1/boxes?"+query, testClientToken, "", nil)
 		wantStatus(t, status, http.StatusBadRequest, body)
@@ -127,9 +127,9 @@ func TestBoxInventoryPaginationRejectsInvalidParametersBeforeListing(t *testing.
 func TestLocalBoxInventoryUsesSameFiltersAndPagination(t *testing.T) {
 	f := newCoreFixture(t)
 	_, first := f.createBox(t, "local-list-first")
-	_, second := f.createBoxWithTemplate(t, "local-list-second", first.TemplateID)
+	_, second := f.createBoxWithImage(t, "local-list-second", fixtureImage)
 	f.service.providers["docker"] = nil
-	status, body := f.call(t, "GET", "/v1/boxes?templateId="+first.TemplateID+"&limit=1&offset=1", testClientToken, "", nil)
+	status, body := f.call(t, "GET", "/v1/boxes?image="+first.Image+"&limit=1&offset=1", testClientToken, "", nil)
 	wantStatus(t, status, http.StatusOK, body)
 	got := decodeResponse[[]Box](t, body)
 	if len(got) != 1 || got[0].ID != second.ID {

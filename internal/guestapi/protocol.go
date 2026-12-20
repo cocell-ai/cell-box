@@ -14,10 +14,6 @@ const ProtocolVersion = "2"
 
 // Only the operator profile may supply these settings. Imported image values are discarded.
 const GuestUpdateKeyEnv = "CELLBOX_GUEST_UPDATE_PUBLIC_KEY"
-const PlatformReleasesEnv = "CELLBOX_PLATFORM_RELEASES"
-const ReleaseToolsEnv = "CELLBOX_RELEASE_TOOLS"
-const WorkloadReleasesEnv = "CELLBOX_WORKLOAD_RELEASES"
-const WorkloadSetupEnv = "CELLBOX_WORKLOAD_SETUP"
 
 var releaseDigestPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 

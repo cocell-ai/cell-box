@@ -21,44 +21,6 @@ import (
 
 const resumeGuestTimeout = 3 * time.Second
 
-// checkGuestHealth reads the Guest status at an IP already confirmed by CRI.
-func checkGuestHealth(ctx context.Context, w *api.ResumablePod, execution *api.Execution) error {
-	instanceID, err := guestInstanceID(w)
-	if err != nil {
-		return err
-	}
-	if instanceID == "" {
-		return fmt.Errorf("Guest health check requires an instance ID")
-	}
-	endpoint, err := resumeGuestURL(execution.PodIP, "/healthz")
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set(guestapi.InstanceIDHeader, instanceID)
-	client := newResumeGuestClient()
-	defer client.CloseIdleConnections()
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("Guest health request failed: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.Header.Get(guestapi.InstanceIDHeader) != instanceID {
-		return fmt.Errorf("Guest health response did not confirm the instance (HTTP %d)", resp.StatusCode)
-	}
-	switch resp.StatusCode {
-	case http.StatusOK:
-		return nil
-	case http.StatusServiceUnavailable:
-		return ErrGuestUnhealthy
-	default:
-		return fmt.Errorf("Guest health request returned HTTP %d", resp.StatusCode)
-	}
-}
-
 // BindGuestIdentity binds a fresh cold execution before recovery is advertised
 // as Running. Repeating the same identity is idempotent; another identity is
 // rejected by the Guest before it can accept application requests.

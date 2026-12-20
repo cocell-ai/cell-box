@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/cocell-ai/cell-box/internal/boxprovider"
-	"github.com/cocell-ai/cell-box/internal/catalog"
 	"github.com/cocell-ai/cell-box/internal/guestapi"
 	"github.com/cocell-ai/cell-box/internal/inventory"
 	"github.com/cocell-ai/cell-box/internal/objectstorage"
@@ -29,8 +28,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cocell-ai/cell-box/internal/image"
-
 	"go.opentelemetry.io/otel/codes"
 )
 
@@ -39,7 +36,6 @@ type Service struct {
 	objects      objectstorage.Objects
 	config       Config
 	store        *Store
-	catalog      *catalog.Manager
 	providers    map[string]boxprovider.Provider
 	backups      volumeBackupEngine
 	exportDir    string
@@ -121,46 +117,14 @@ func NewContext(parent context.Context, config Config, providers map[string]boxp
 			return nil, err
 		}
 	}
-	var imageBuild image.BuildKitOptions
-	if config.ImageBuild != (ImageBuildConfig{}) {
-		imageBuild = image.BuildKitOptions{
-			Address: config.ImageBuild.Address, Binary: config.ImageBuild.BuildctlBinary,
-			Repository: config.ImageBuild.Repository, GuestBinary: config.ImageBuild.GuestBinary,
-		}
-	}
-	s.catalog, err = catalog.Open(catalog.Config{
-		Dir: store.dir, DB: store.db,
-		ImageBuild: imageBuild, InsecureRegistry: config.ImageBuild.InsecureRegistry,
-		Builder: config.CatalogBuilder,
-		ResolveProfile: func(client, id string) (catalog.Profile, error) {
-			p, profileErr := s.profile(client, id)
-			if profileErr != nil {
-				var api *APIError
-				if errors.As(profileErr, &api) {
-					return catalog.Profile{}, &catalog.Error{Code: api.Code, Message: api.Message}
-				}
-				return catalog.Profile{}, profileErr
-			}
-			snapshot, marshalErr := json.Marshal(p)
-			return catalog.Profile{ID: p.ID, CPU: p.CPU, MemoryMiB: p.MemoryMiB, Snapshot: snapshot}, marshalErr
-		},
-		FinalizeProfile: s.finalizeImageProfile,
-	})
-	if err != nil {
-		cancel()
-		store.Close()
-		return nil, err
-	}
 	if err = s.cleanupStartupTemps(); err != nil {
 		cancel()
-		s.catalog.Close()
 		store.Close()
 		return nil, err
 	}
 	err = store.InterruptOperations(ctx)
 	if err != nil {
 		cancel()
-		s.catalog.Close()
 		store.Close()
 		return nil, err
 	}
@@ -173,15 +137,11 @@ func NewContext(parent context.Context, config Config, providers map[string]boxp
 			return nil, errors.Join(err, s.Close())
 		}
 	}
-	if err := s.recoverWorkloads(ctx); err != nil {
-		return nil, errors.Join(err, s.Close())
-	}
 	if err := s.pruneMetadata(time.Now().UTC()); err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
 	s.startRetention()
 	s.startRuntimeObservers()
-	s.startWorkloadReconciliation()
 	s.startSandboxIdle()
 	return s, nil
 }
@@ -202,7 +162,7 @@ func (s *Service) Close() error {
 		defer cancel()
 		journalErr = s.journal.Close(journalCtx)
 	}
-	return errors.Join(journalErr, s.cleanupVolumeExports(), s.catalog.Close(), s.store.Close())
+	return errors.Join(journalErr, s.cleanupVolumeExports(), s.store.Close())
 }
 
 func randomID(prefix string) string {
@@ -249,11 +209,6 @@ func profileCapabilities(p Profile) Capabilities {
 		c.RootDebug = p.Guest.Debug.UID == 0 && p.Guest.Debug.GID == 0
 		c.MountedGuest = p.GuestBinaryHostPath != ""
 		c.SharedDirectory = p.SharedReadOnlyHostPath != ""
-		c.WorkloadReleases = c.SharedDirectory && p.Guest.Env[guestapi.WorkloadReleasesEnv] != ""
-		c.WorkloadHotSwitch = c.WorkloadReleases && p.WorkloadHotSwitch
-		c.MountedWorkloadSetup = c.WorkloadReleases && p.Guest.Env[guestapi.WorkloadSetupEnv] == "true"
-		c.PlatformReleases = c.WorkloadReleases && p.Guest.Env[guestapi.PlatformReleasesEnv] != ""
-		c.MountedReleaseTools = c.WorkloadReleases && p.AutoTrustImportedImages && p.Guest.Env[guestapi.ReleaseToolsEnv] != ""
 		c.PersistentHome = p.PersistentHome
 		c.MountedToolRuntime = c.SharedDirectory && c.ProtectedTools && c.RootDebug && slices.Contains(p.MountedToolRuntimeImages, p.Image)
 		c.MountedDebugHome = c.MountedToolRuntime && p.DebugReadWriteHostPath == path.Join(p.SharedReadOnlyHostPath, "runtime/debug-homes") && slices.Contains(p.DebugHomeImages, p.Image)
@@ -505,7 +460,7 @@ func runtimeSpec(b boxRecord) boxprovider.Spec {
 	if b.Box.HTTPService != nil {
 		httpPort = b.Box.HTTPService.Port
 	}
-	return boxprovider.Spec{HTTPPort: httpPort, Inventory: metadata, Mounts: b.VolumeMounts, HomeVolumeUID: b.HomeVolumeUID, BoxID: b.Box.ID, Image: b.Profile.Image, Config: config, GuestIdentity: b.GuestIdentity, CPU: b.Profile.CPU, MemoryMiB: b.Profile.MemoryMiB, Namespace: b.Profile.Namespace, NodeName: b.Profile.NodeName, GuestBinaryHostPath: b.Profile.GuestBinaryHostPath, SharedReadOnlyHostPath: b.Profile.SharedReadOnlyHostPath, HarnessHostPath: b.Profile.HarnessHostPath, DebugReadOnlyHostPath: b.Profile.DebugReadOnlyHostPath, DebugReadWriteHostPath: b.Profile.DebugReadWriteHostPath, PersistentHome: b.Profile.PersistentHome, Staged: b.Staged}
+	return boxprovider.Spec{HTTPPort: httpPort, Inventory: metadata, Mounts: b.VolumeMounts, HomeVolumeUID: b.HomeVolumeUID, BoxID: b.Box.ID, Image: b.Profile.Image, Config: config, GuestIdentity: b.GuestIdentity, CPU: b.Profile.CPU, MemoryMiB: b.Profile.MemoryMiB, Namespace: b.Profile.Namespace, NodeName: b.Profile.NodeName, GuestBinaryHostPath: b.Profile.GuestBinaryHostPath, SharedReadOnlyHostPath: b.Profile.SharedReadOnlyHostPath, DebugReadOnlyHostPath: b.Profile.DebugReadOnlyHostPath, DebugReadWriteHostPath: b.Profile.DebugReadWriteHostPath, PersistentHome: b.Profile.PersistentHome, Staged: b.Staged}
 }
 func (s *Service) rawBox(id string) (boxRecord, error) {
 	return s.store.BoxRecord(id)
@@ -818,7 +773,7 @@ func (s *Service) waitStateTransition(ctx context.Context, id, want string, chec
 				if res.StatusCode == 200 {
 					if _, cached := s.providers[updated.Profile.Provider].(boxprovider.CachedGuestProvider); cached &&
 						updated.GuestIdentity != "" && res.Header.Get(guestapi.InstanceIDHeader) != updated.GuestIdentity {
-						return Box{}, apiError("UNSUPPORTED_CAPABILITY", "Guest cannot confirm Box identity; rebuild the template with the current Guest")
+						return Box{}, apiError("UNSUPPORTED_CAPABILITY", "Guest cannot confirm Box identity; recreate the Box with the current Guest")
 					}
 					return box, nil
 				}
@@ -873,20 +828,11 @@ func (s *Service) provision(ctx context.Context, id string) (Box, error) {
 	if err := s.checkCredentialHomes(b); err != nil {
 		return Box{}, err
 	}
-	if err := s.ensureWorkloadSelector(ctx, b); err != nil {
-		return Box{}, err
-	}
 	if err := s.prepareBoxVolume(ctx, b); err != nil {
 		return Box{}, err
 	}
 	createStarted := time.Now()
 	spec := runtimeSpec(b)
-	if spec.Config.WorkloadHotSwitch && b.Profile.Provider == "local-runsc" {
-		spec.WorkloadSelectorHostPath, err = filepath.Abs(filepath.Join(s.selectorBase(b.Profile), "workload-selectors"))
-		if err != nil {
-			return Box{}, err
-		}
-	}
 	handle, err := s.providers[b.Profile.Provider].Create(ctx, spec)
 	runtimeTiming(id, "cellbox.create_runtime", createStarted, err)
 	if err != nil {
@@ -918,13 +864,13 @@ type createRequest struct {
 	Mounts       []Mount      `json:"mounts,omitempty"`
 	ID           string       `json:"id,omitempty"`
 	HomeVolumeID string       `json:"homeVolumeId,omitempty"`
-	TemplateID   string       `json:"templateId,omitempty"`
-	RevisionID   string       `json:"revisionId,omitempty"`
+	Image        string       `json:"image,omitempty"`
+	ProfileID    string       `json:"profileId,omitempty"`
 	OwnerKey     string       `json:"ownerKey"`
 	Staged       bool         `json:"staged,omitempty"`
 }
 
-func (s *Service) create(client string, input createRequest, archiveID string, acceptImageChange bool) (Operation, error) {
+func (s *Service) create(ctx context.Context, client string, input createRequest, archiveID string, acceptImageChange bool) (Operation, error) {
 	if input.ID == "" {
 		input.ID = randomID("box-")
 	}
@@ -934,14 +880,30 @@ func (s *Service) create(client string, input createRequest, archiveID string, a
 	if input.OwnerKey == "" || len(input.OwnerKey) > 256 {
 		return Operation{}, apiError("INVALID_REQUEST", "ownerKey must contain 1..256 bytes")
 	}
-	if (input.TemplateID == "") == (input.RevisionID == "") {
-		return Operation{}, apiError("INVALID_REQUEST", "Specify exactly one of templateId or revisionId")
+	var source Archive
+	if archiveID != "" {
+		a, err := s.store.ArchiveRecord(client, archiveID)
+		if err != nil {
+			return Operation{}, err
+		}
+		if a.Deleting {
+			return Operation{}, apiError("CONFLICT", "Archive is being deleted")
+		}
+		source = a.Archive
+		if input.ProfileID == "" {
+			input.ProfileID = source.ProfileID
+		}
+		if input.Image == "" {
+			input.Image = source.imageReference()
+		}
 	}
-	tmpl, err := s.resolveTemplate(client, input.TemplateID, input.RevisionID, archiveID != "")
+	if input.Image == "" {
+		return Operation{}, apiError("INVALID_REQUEST", "image is required")
+	}
+	profile, err := s.creationProfile(client, input.ProfileID)
 	if err != nil {
 		return Operation{}, err
 	}
-	profile := tmpl.Profile
 	if input.HTTPService != nil {
 		if err := input.HTTPService.validate(); err != nil {
 			return Operation{}, err
@@ -979,14 +941,20 @@ func (s *Service) create(client string, input createRequest, archiveID string, a
 			return Operation{}, apiError("UNSUPPORTED_CAPABILITY", "Restore requires provider workspace archive support")
 		}
 	}
+	imageCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	imageRef, profile, err := s.prepareBoxImage(imageCtx, input.Image, profile, source, acceptImageChange)
+	if err != nil {
+		return Operation{}, err
+	}
 	id := input.ID
 	kind, phase := "create", "creating"
 	if archiveID != "" {
 		kind, phase = "restore", "restoring"
 	}
-	initial := boxRecord{Box: Box{HTTPService: input.HTTPService, ID: id, TemplateID: tmpl.Template.ID, RevisionID: tmpl.RevisionID, TemplateName: tmpl.Template.Name, TemplateVersion: tmpl.Template.Version,
-		OwnerKey: input.OwnerKey, ProfileID: profile.ID, Phase: phase, Version: 1, Image: profile.Image, Workspace: profile.Guest.Workspace,
-		HarnessRevision: profile.Guest.HarnessRevision, Capabilities: profileCapabilities(profile), CreatedAt: time.Now().UTC()},
+	initial := boxRecord{Box: Box{HTTPService: input.HTTPService, ID: id,
+		OwnerKey: input.OwnerKey, ProfileID: profile.ID, Phase: phase, Version: 1, Image: imageRef, Workspace: profile.Guest.Workspace,
+		Capabilities: profileCapabilities(profile), CreatedAt: time.Now().UTC()},
 		ClientID: client, Profile: profile, Staged: archiveID != "" || input.Staged, RestoreComplete: input.Staged && archiveID == "", RestoreArchiveID: archiveID, AcceptImageChange: acceptImageChange}
 	if profile.Provider == "resumable-k8s-pod" || profile.Provider == "local-runsc" {
 		initial.GuestIdentity = randomID("guest-")
@@ -1002,8 +970,7 @@ func (s *Service) create(client string, input createRequest, archiveID string, a
 		}
 	}
 
-	var source Archive
-	op, err := s.prepareOperation(client, kind, "", func(tx *storeTx, op *Operation) error {
+	op, err := s.prepareOperationContext(ctx, client, kind, "", func(tx *storeTx, op *Operation) error {
 		if err := tx.reserveID("boxes", input.ID, client); err != nil {
 			return err
 		}
@@ -1015,7 +982,9 @@ func (s *Service) create(client string, input createRequest, archiveID string, a
 			if a.Deleting {
 				return apiError("CONFLICT", "Archive is being deleted")
 			}
-			source = a.Archive
+			if a.Archive.SHA256 != source.SHA256 || a.Archive.ID != source.ID {
+				return apiError("CONFLICT", "Archive changed during Box admission")
+			}
 			if source.Agent != profile.Guest.Agent {
 				return apiError("ARCHIVE_INCOMPATIBLE", "Archive agent UID/GID differs from target profile")
 			}
@@ -1060,7 +1029,7 @@ func (s *Service) create(client string, input createRequest, archiveID string, a
 				return nil, err
 			}
 		}
-		return map[string]string{"boxId": box.ID, "templateId": tmpl.Template.ID, "revisionId": tmpl.RevisionID}, nil
+		return map[string]string{"boxId": box.ID}, nil
 	})
 	return op, nil
 }

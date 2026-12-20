@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,9 +17,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"github.com/cocell-ai/cell-box/internal/boxprovider"
-	"github.com/cocell-ai/cell-box/internal/catalog"
 	"github.com/cocell-ai/cell-box/internal/guestapi"
-	"github.com/cocell-ai/cell-box/internal/image"
 )
 
 const testClientToken = "client-a-secret-abcdefghijklmnopqrstuvwxyz"
@@ -189,36 +186,19 @@ type coreFixture struct {
 	activateCalls atomic.Int32
 }
 
-type fixtureCatalogBuilder struct{}
+const fixtureImage = "registry.example.test/fixture-base:latest"
 
-func (fixtureCatalogBuilder) Build(_ context.Context, in catalog.BuildInput, _ io.Writer, stage func(string) error) (catalog.BuildResult, error) {
-	if err := stage("building"); err != nil {
-		return catalog.BuildResult{}, err
+func fixturePrepareImage(_ context.Context, ref string, profile Profile, source Archive) (string, Profile, error) {
+	imageRef := ref
+	if !strings.Contains(imageRef, "@sha256:") {
+		sum := sha256.Sum256([]byte(ref))
+		imageRef = strings.Split(ref, ":")[0] + "@sha256:" + hex.EncodeToString(sum[:])
 	}
-	var profile Profile
-	if err := json.Unmarshal(in.Profile.Snapshot, &profile); err != nil {
-		return catalog.BuildResult{}, err
+	runtime := imageRef
+	if source.ID != "" && imageRef == source.imageReference() {
+		runtime = source.ImageID
 	}
-	command := append([]string(nil), profile.Guest.Command...)
-	workingDir := profile.Guest.CommandDir
-	env := profile.Guest.Env
-	if env == nil {
-		env = map[string]string{}
-	}
-	if in.RunCommand != "" {
-		var err error
-		parsed, parseErr := image.ParseRunCommand(in.RunCommand)
-		err = parseErr
-		if err != nil {
-			return catalog.BuildResult{}, err
-		}
-		command, workingDir = parsed.Command, parsed.WorkingDir
-		for key, value := range parsed.Env {
-			env[key] = value
-		}
-	}
-	hash := sha256.Sum256([]byte(in.BaseImage + "\n" + in.BuildCommand + "\n" + in.RunCommand))
-	return catalog.BuildResult{ResolvedBaseImage: in.BaseImage, Image: "registry.example.test/prepared@sha256:" + hex.EncodeToString(hash[:]), Command: command, Env: env, WorkingDir: workingDir}, nil
+	return imageRef, applyImageConfiguration(profile, runtime, profile.Guest.Command, profile.Guest.CommandDir, profile.Guest.Env), nil
 }
 
 func newCoreFixture(t *testing.T) *coreFixture {
@@ -244,7 +224,7 @@ func newCoreFixture(t *testing.T) *coreFixture {
 		}
 	}))
 	f.provider = &fakeCoreProvider{guestURL: f.guest.URL, executionID: "fake-container/start-one"}
-	f.config = Config{DataDir: t.TempDir(), StartupTimeoutSeconds: 3, CatalogBuilder: fixtureCatalogBuilder{},
+	f.config = Config{DataDir: t.TempDir(), StartupTimeoutSeconds: 3, PrepareImage: fixturePrepareImage,
 		ClientID: "client-a",
 		Profiles: []Profile{{ID: "profile-a", Provider: "docker", Image: "sha256:" + strings.Repeat("a", 64), CPU: 1, MemoryMiB: 512, AutoTrustImportedImages: true, Guest: guestapi.DefaultConfig()}},
 	}
@@ -317,12 +297,12 @@ func wantStatus(t *testing.T, got, want int, body []byte) {
 }
 func (f *coreFixture) createBox(t *testing.T, key string) (Operation, Box) {
 	t.Helper()
-	return f.createBoxWithTemplate(t, key, f.template(t))
+	return f.createBoxWithImage(t, key, fixtureImage)
 }
 
-func (f *coreFixture) createBoxWithTemplate(t *testing.T, key, templateID string) (Operation, Box) {
+func (f *coreFixture) createBoxWithImage(t *testing.T, key, imageRef string) (Operation, Box) {
 	t.Helper()
-	status, body := f.call(t, "POST", "/v1/boxes", testClientToken, key, map[string]string{"templateId": templateID, "ownerKey": "owner-a"})
+	status, body := f.call(t, "POST", "/v1/boxes", testClientToken, key, map[string]string{"image": imageRef, "ownerKey": "owner-a"})
 	wantStatus(t, status, 202, body)
 	op := decodeResponse[Operation](t, body)
 	f.waitOperation(t, op.ID, "succeeded")
@@ -335,45 +315,10 @@ func (f *coreFixture) createBoxWithTemplate(t *testing.T, key, templateID string
 	return op, box
 }
 
-// template registers a snapshot of the fixture's current profile. Each call
-// creates a distinct immutable version so tests can change fixture profiles.
-func (f *coreFixture) template(t *testing.T) string {
-	t.Helper()
-	return f.templateFor(t, f.service.config.Profiles[0], fmt.Sprintf("test-%d", time.Now().UnixNano()), "v1", "", 0)
-}
-
-func (f *coreFixture) templateFor(t *testing.T, profile Profile, name, version, _ string, warmSlots int) string {
-	t.Helper()
-	status, body := f.call(t, "POST", "/v1/templates", testClientToken, "", map[string]any{
-		"name": name, "defaultWarmSlots": warmSlots,
-	})
-	wantStatus(t, status, http.StatusCreated, body)
-	family := decodeResponse[catalog.Template](t, body)
-	baseImage := "registry.example.test/fixture-base:latest"
-	runCommand := ""
-	status, body = f.call(t, "POST", "/v1/templates/"+family.ID+"/revisions", testClientToken, "", map[string]any{
-		"userVersion": version, "baseImage": baseImage, "profileId": profile.ID, "runCommand": runCommand,
-	})
-	wantStatus(t, status, http.StatusAccepted, body)
-	op := decodeResponse[catalog.Operation](t, body)
-	f.waitOperation(t, op.ID, "succeeded")
-	status, body = f.call(t, "GET", "/v1/templates/"+family.ID+"/revisions", testClientToken, "", nil)
-	wantStatus(t, status, http.StatusOK, body)
-	revisions := decodeResponse[[]catalog.Revision](t, body)
-	if len(revisions) != 1 {
-		t.Fatalf("expected one built revision: %+v", revisions)
-	}
-	status, body = f.call(t, "PATCH", "/v1/templates/"+family.ID, testClientToken, "", map[string]any{
-		"stableRevisionId": revisions[0].ID, "expectedGeneration": family.Generation,
-	})
-	wantStatus(t, status, http.StatusOK, body)
-	return family.ID
-}
-
 func TestStagedCreateHoldsWorkloadUntilActivation(t *testing.T) {
 	f := newCoreFixture(t)
 	useK3sProfile(t, f)
-	input := map[string]any{"templateId": f.template(t), "ownerKey": "staged-owner", "staged": true}
+	input := map[string]any{"image": fixtureImage, "ownerKey": "staged-owner", "staged": true}
 	status, body := f.call(t, "POST", "/v1/boxes", testClientToken, "staged-create", input)
 	wantStatus(t, status, 202, body)
 	op := decodeResponse[Operation](t, body)
@@ -398,17 +343,15 @@ func TestStagedCreateHoldsWorkloadUntilActivation(t *testing.T) {
 	}
 }
 
-func TestCreateAndRestoreRequireTemplateAndRejectLegacyImageFields(t *testing.T) {
+func TestCreateRequiresImageAndBothEndpointsRejectTemplateFields(t *testing.T) {
 	f := newCoreFixture(t)
-	templateID := f.template(t)
 	for _, tc := range []struct {
 		name, path string
 		body       map[string]any
 	}{
-		{name: "create missing template", path: "/v1/boxes", body: map[string]any{"profileId": "profile-a", "ownerKey": "old"}},
-		{name: "create legacy fields", path: "/v1/boxes", body: map[string]any{"templateId": templateID, "profileId": "profile-a", "importedImageId": "img-old", "ownerKey": "old"}},
-		{name: "restore missing template", path: "/v1/boxes:restore", body: map[string]any{"profileId": "profile-a", "archiveId": "archive", "ownerKey": "old"}},
-		{name: "restore legacy fields", path: "/v1/boxes:restore", body: map[string]any{"templateId": templateID, "profileId": "profile-a", "importedImageId": "img-old", "archiveId": "archive", "ownerKey": "old"}},
+		{name: "create missing image", path: "/v1/boxes", body: map[string]any{"profileId": "profile-a", "ownerKey": "old"}},
+		{name: "create template field", path: "/v1/boxes", body: map[string]any{"templateId": "obsolete", "ownerKey": "old"}},
+		{name: "restore revision field", path: "/v1/boxes:restore", body: map[string]any{"revisionId": "obsolete", "archiveId": "archive", "ownerKey": "old"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, body := f.call(t, "POST", tc.path, testClientToken, tc.name, tc.body)
@@ -504,8 +447,7 @@ func TestRESTWithoutClientCredentialsOrProfileAdmission(t *testing.T) {
 	f.reopen(t)
 	status, body := f.call(t, "GET", "/v1/profiles", "", "", nil)
 	wantStatus(t, status, 200, body)
-	templateID := f.template(t)
-	status, body = f.call(t, "POST", "/v1/boxes", "", "anonymous-create", map[string]string{"templateId": templateID, "ownerKey": "owner"})
+	status, body = f.call(t, "POST", "/v1/boxes", "", "anonymous-create", map[string]string{"image": fixtureImage, "ownerKey": "owner"})
 	wantStatus(t, status, 202, body)
 	op := decodeResponse[Operation](t, body)
 	f.waitOperation(t, op.ID, "succeeded")
@@ -514,7 +456,7 @@ func TestRESTWithoutClientCredentialsOrProfileAdmission(t *testing.T) {
 	if f.service.config.ClientID != "internal" {
 		t.Fatal("unexpected default data namespace")
 	}
-	status, body = f.call(t, "POST", "/v1/boxes", "", "anonymous-create", map[string]string{"templateId": templateID, "ownerKey": "owner"})
+	status, body = f.call(t, "POST", "/v1/boxes", "", "anonymous-create", map[string]string{"image": fixtureImage, "ownerKey": "owner"})
 	wantStatus(t, status, 202, body)
 	second := decodeResponse[Operation](t, body)
 	if second.ID == op.ID {
@@ -555,8 +497,7 @@ func TestReadinessRetriesAStalledEndpointWithinStartupDeadline(t *testing.T) {
 
 func TestRESTRepeatedCreateIsIndependentAcrossRestart(t *testing.T) {
 	f := newCoreFixture(t)
-	templateID := f.template(t)
-	input := map[string]string{"templateId": templateID, "ownerKey": "owner-a"}
+	input := map[string]string{"image": fixtureImage, "ownerKey": "owner-a"}
 	var previous string
 	for i := 0; i < 3; i++ {
 		if i == 2 {
@@ -720,7 +661,7 @@ func TestProfilesExposeOnlySupportedRuntimeBehaviorKinds(t *testing.T) {
 		default:
 			t.Fatalf("unexpected provider: %+v", profile)
 		}
-		if profile.Image == "" || profile.Workspace == "" || profile.CPU < 1 || profile.MemoryMiB < 1 ||
+		if profile.Image != "" || profile.Workspace == "" || profile.CPU < 1 || profile.MemoryMiB < 1 ||
 			profile.Agent.UID != 11000 || profile.Agent.GID != 11000 {
 			t.Fatalf("profile metadata missing: %+v", profile)
 		}

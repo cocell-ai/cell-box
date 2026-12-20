@@ -80,7 +80,7 @@ func OpenStore(dir string) (*Store, error) {
 		return nil, err
 	}
 	// Configure every pooled connection. Immediate transactions serialize writers
-	// before reading their snapshot; WAL allows catalog reads during admission.
+	// before reading their snapshot; WAL allows runtime reads during admission.
 	uri := url.URL{Scheme: "file", Path: name}
 	query := url.Values{"_pragma": {"busy_timeout(5000)", "foreign_keys(1)", "synchronous(FULL)"}, "_txlock": {"immediate"}}
 	uri.RawQuery = query.Encode()

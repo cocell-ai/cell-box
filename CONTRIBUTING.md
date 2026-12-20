@@ -16,13 +16,12 @@ You need Go 1.26 or later.
 
 ```sh
 make check    # unit tests with -race, go vet, gofmt check, shell syntax check
-make build    # binaries, chart, docs and SDK source into dist/release
+make build    # binaries, chart, and docs into dist/release
 make fmt      # gofmt the Go sources
 ```
 
 `make check` needs no cluster and no Docker. The end-to-end suite does: it needs a Kubernetes node prepared as in [node installation](docs/node-installation.md), a registry, `kubectl`, `helm`, `uv` and Docker. See [end-to-end validation](docs/e2e-validation.md). Run it for changes to the controller, the node runtime, the wrapper or the guest agent, and say in the pull request whether you did.
 
-The Go SDK in `sdk/go` is a separate module with its own tests; `make check` covers it.
 
 ## Making a change
 

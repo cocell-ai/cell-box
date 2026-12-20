@@ -183,18 +183,6 @@ wait_operation() {
 }
 
 if ! $skip_smoke; then
-  template=$(api '/v1/templates?name=local-runsc' | jq -r '.[0].id // empty')
-  if [[ -z $template ]]; then template=$(api '/v1/templates' -X POST -d '{"name":"local-runsc"}' | jq -er '.id'); fi
-  template_record=$(api "/v1/templates/$template")
-  stable=$(jq -r '.stableRevisionId // empty' <<< "$template_record")
-  if [[ -z $stable ]]; then
-    input=$(jq -nc --arg profile "$profile" --arg image "$image" '{userVersion:"local",profileId:$profile,baseImage:$image}')
-    build=$(api "/v1/templates/$template/revisions" -X POST -d "$input" | jq -er '.id')
-    result=$(wait_operation "$build")
-    stable=$(jq -er '.result.revisionId' <<< "$result")
-    input=$(jq -nc --arg revision "$stable" --argjson generation "$(jq -r '.generation' <<< "$template_record")" '{stableRevisionId:$revision,expectedGeneration:$generation}')
-    api "/v1/templates/$template" -X PATCH -d "$input" >/dev/null
-  fi
   smoke_id="install-check-$(date +%s)-$$"
   smoke_volume=
   cleanup_smoke() {
@@ -216,7 +204,7 @@ if ! $skip_smoke; then
     fi
   }
   trap 'cleanup_smoke || true' EXIT
-  input=$(jq -nc --arg id "$smoke_id" --arg revision "$stable" '{id:$id,ownerKey:"installer-smoke",revisionId:$revision}')
+  input=$(jq -nc --arg id "$smoke_id" --arg image "$image" --arg profile "$profile" '{id:$id,ownerKey:"installer-smoke",image:$image,profileId:$profile}')
   op=$(api '/v1/boxes' -X POST -d "$input" | jq -er '.id')
   wait_operation "$op" >/dev/null
   generation=$(api "/v1/boxes/$smoke_id" | jq -er '.generation')
@@ -246,4 +234,4 @@ if ! $skip_smoke; then
 fi
 systemctl is-active --quiet cellbox-local.service
 printf '\nInstalled: cellbox-local.service\nAPI: %s\nConfig: %s\n' "$api_url" "$config"
-$skip_smoke || printf 'Template: local-runsc\n'
+$skip_smoke || printf 'Image: %s\n' "$image"

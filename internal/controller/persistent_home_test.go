@@ -10,7 +10,6 @@ import (
 
 	api "github.com/cocell-ai/cell-box/api/v1alpha1"
 	"github.com/cocell-ai/cell-box/internal/homevolume"
-	"github.com/cocell-ai/cell-box/internal/warmtemplates"
 	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -33,10 +32,7 @@ func TestPersistentHomeWarmMissKeepsColdMount(t *testing.T) {
 			}
 			backend := &persistentHomePoolRuntime{poolRuntime: &poolRuntime{fakeRuntime: f, deadlines: map[string]time.Time{}}}
 			r.Runtime = backend
-			r.WarmPool = &WarmPool{Reconciler: r, Namespace: w.Namespace, Size: size, ReadDesired: func(context.Context) ([]warmtemplates.Template, string, error) {
-				hash, err := warmtemplates.HashTemplates(nil)
-				return nil, hash, err
-			}}
+			r.WarmPool = &WarmPool{Reconciler: r, Namespace: w.Namespace, Size: size}
 			if _, err := r.begin(ctx, w); err != nil {
 				t.Fatal(err)
 			}
@@ -170,13 +166,6 @@ func TestPersistentHomeWarmPodHasNoTemplateHomeAndCanBeClaimed(t *testing.T) {
 	w.Spec.PersistentHome = true
 	w.Spec.HomeVolumeUID = "volume-selected"
 	w.Spec.DesiredState = "Running"
-	templateSpec := w.Spec
-	templateSpec.HomeVolumeUID = ""
-	template := warmtemplates.Template{ID: "template-a", Slots: 1, Spec: templateSpec}
-	templateHash, err := warmtemplates.HashTemplates([]warmtemplates.Template{template})
-	if err != nil {
-		t.Fatal(err)
-	}
 	oldTemplate := w.DeepCopy()
 	oldTemplate.UID = "normal-box"
 	oldTemplate.Spec.HomeVolumeUID = ""
@@ -201,9 +190,7 @@ func TestPersistentHomeWarmPodHasNoTemplateHomeAndCanBeClaimed(t *testing.T) {
 	poolRuntime := &poolRuntime{fakeRuntime: f, deadlines: map[string]time.Time{"warm-slot": time.Now().Add(time.Minute)}}
 	backend := &persistentHomePoolRuntime{poolRuntime: poolRuntime}
 	r.Runtime = backend
-	pool := &WarmPool{Reconciler: r, Namespace: w.Namespace, Size: 2, ReadDesired: func(context.Context) ([]warmtemplates.Template, string, error) {
-		return []warmtemplates.Template{template}, templateHash, nil
-	}, PublishObservation: func(warmtemplates.Snapshot) {}}
+	pool := &WarmPool{Reconciler: r, Namespace: w.Namespace, Size: 2}
 	r.WarmPool = pool
 
 	if pod, err := pool.acquire(ctx, w); err != nil || pod == nil {

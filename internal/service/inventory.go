@@ -24,31 +24,33 @@ func sortInventory(boxes []Box) {
 }
 
 type boxListOptions struct {
-	ids        []string
-	templateID string
-	revisionID string
-	phase      string
-	limit      int
-	offset     int
+	ids    []string
+	image  string
+	phase  string
+	limit  int
+	offset int
 }
 
 func parseBoxListOptions(r *http.Request) (boxListOptions, error) {
 	q := r.URL.Query()
 	var out boxListOptions
+	for key := range q {
+		switch key {
+		case "id", "image", "phase", "limit", "offset", "observation":
+		default:
+			return out, apiError("INVALID_REQUEST", "Unknown box list filter "+key)
+		}
+	}
 	out.ids = q["id"]
-	for _, key := range []string{"templateId", "revisionId", "phase", "limit", "offset"} {
+	for _, key := range []string{"image", "phase", "limit", "offset"} {
 		if len(q[key]) > 1 {
 			return out, apiError("INVALID_REQUEST", key+" may be supplied only once")
 		}
 	}
-	out.templateID = q.Get("templateId")
-	out.revisionID = q.Get("revisionId")
+	out.image = q.Get("image")
 	out.phase = q.Get("phase")
-	if _, ok := q["templateId"]; ok && out.templateID == "" {
-		return out, apiError("INVALID_REQUEST", "templateId must not be empty")
-	}
-	if _, ok := q["revisionId"]; ok && out.revisionID == "" {
-		return out, apiError("INVALID_REQUEST", "revisionId must not be empty")
+	if _, ok := q["image"]; ok && out.image == "" {
+		return out, apiError("INVALID_REQUEST", "image must not be empty")
 	}
 	if _, ok := q["phase"]; ok && out.phase == "" {
 		return out, apiError("INVALID_REQUEST", "phase must not be empty")
@@ -77,9 +79,7 @@ func parseBoxListOptions(r *http.Request) (boxListOptions, error) {
 func (o boxListOptions) apply(boxes []Box) []Box {
 	filtered := boxes[:0]
 	for _, box := range boxes {
-		if o.templateID != "" && box.TemplateID != o.templateID ||
-			o.revisionID != "" && box.RevisionID != o.revisionID ||
-			o.phase != "" && box.Phase != o.phase {
+		if o.image != "" && box.Image != o.image || o.phase != "" && box.Phase != o.phase {
 			continue
 		}
 		filtered = append(filtered, box)

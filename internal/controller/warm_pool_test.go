@@ -5,14 +5,12 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	api "github.com/cocell-ai/cell-box/api/v1alpha1"
-	"github.com/cocell-ai/cell-box/internal/warmtemplates"
 	"github.com/go-logr/logr"
 	"github.com/go-logr/logr/funcr"
 	"go.opentelemetry.io/otel/trace"
@@ -40,40 +38,12 @@ func (*poolRuntime) ActivateWarm(context.Context, *api.ResumablePod, *core.Pod) 
 }
 func (*poolRuntime) ReapWarm(context.Context, string, map[string]bool) error { return nil }
 
-func TestWarmPoolConfigurationErrorStopsBeforeChangingPool(t *testing.T) {
-	want := errors.New("sqlite unavailable")
-	published := false
-	pool := &WarmPool{
-		ReadDesired: func(context.Context) ([]warmtemplates.Template, string, error) {
-			return nil, "", want
-		},
-		PublishObservation: func(warmtemplates.Snapshot) { published = true },
-	}
-	if err := pool.reconcile(context.Background()); !errors.Is(err, want) {
-		t.Fatalf("reconcile error = %v, want %v", err, want)
-	}
-	if published {
-		t.Fatal("configuration error published an empty/zero observation")
-	}
-}
-
-func TestWarmPoolPublishesAcknowledgedEmptySnapshot(t *testing.T) {
+func TestWarmPoolReconcilesWithoutTemplateCatalog(t *testing.T) {
 	r, f, w := fixture(t)
-	var got warmtemplates.Snapshot
-	pool := &WarmPool{
-		Reconciler: r, Namespace: w.Namespace, Size: 0,
-		ReadDesired: func(context.Context) ([]warmtemplates.Template, string, error) {
-			hash, err := warmtemplates.HashTemplates(nil)
-			return nil, hash, err
-		},
-		PublishObservation: func(snapshot warmtemplates.Snapshot) { got = snapshot },
-	}
 	r.Runtime = &poolRuntime{fakeRuntime: f, deadlines: map[string]time.Time{}}
-	if err := pool.reconcile(context.Background()); err != nil {
+	pool := &WarmPool{Reconciler: r, Namespace: w.Namespace, Size: 0}
+	if err := pool.reconcile(t.Context()); err != nil {
 		t.Fatal(err)
-	}
-	if got.NodeName != r.NodeName || got.DesiredHash == "" || got.ObservedAt.IsZero() || len(got.Pools) != 0 {
-		t.Fatalf("empty pool observation was not acknowledged: %+v", got)
 	}
 }
 
@@ -115,8 +85,6 @@ func TestWarmPoolPrioritizesRecentCheckpointsAndRetainsReadySlot(t *testing.T) {
 	if warmFingerprint(recent) < warmFingerprint(old) {
 		recent, old = old, recent
 	}
-	direct := recent.DeepCopy().Spec
-	direct.Container.Args = direct.Container.Args[:len(direct.Container.Args)-1]
 	for _, profile := range []*api.ResumablePod{recent, old} {
 		since := now.Add(-2 * time.Hour)
 		if profile == recent {
@@ -152,14 +120,7 @@ func TestWarmPoolPrioritizesRecentCheckpointsAndRetainsReadySlot(t *testing.T) {
 	}
 	r.Runtime = &poolRuntime{fakeRuntime: f, phases: map[string]string{"recent-preparing": "created"},
 		deadlines: map[string]time.Time{"old-profile": now.Add(time.Minute), "recent-ready": now.Add(time.Minute)}}
-	var observed warmtemplates.Snapshot
-	pool := &WarmPool{
-		Reconciler: r, Namespace: w.Namespace, Size: 1,
-		ReadDesired: func(context.Context) ([]warmtemplates.Template, string, error) {
-			return []warmtemplates.Template{{ID: "direct-revision", Spec: direct}}, "desired", nil
-		},
-		PublishObservation: func(s warmtemplates.Snapshot) { observed = s },
-	}
+	pool := &WarmPool{Reconciler: r, Namespace: w.Namespace, Size: 1}
 	for range 2 {
 		if err := pool.reconcile(ctx); err != nil {
 			t.Fatal(err)
@@ -172,22 +133,12 @@ func TestWarmPoolPrioritizesRecentCheckpointsAndRetainsReadySlot(t *testing.T) {
 			t.Fatalf("reconcile did not preserve the ready slot for the recent group: %d slots remain", len(pods.Items))
 		}
 	}
-	if len(observed.Pools) != 2 {
-		t.Fatalf("observation lost unsatisfied demand: %+v", observed.Pools)
+	demands := pool.demandSnapshot()
+	if recentDemand := demands[warmFingerprint(recent)]; recentDemand.slots != 1 || recentDemand.allocated != 1 {
+		t.Fatalf("recent checkpoint did not get the available slot: %+v", recentDemand)
 	}
-	for _, p := range observed.Pools {
-		switch p.PoolID {
-		case poolID(w.Namespace, r.NodeName, warmFingerprint(recent)):
-			if p.RequestedSlots != 1 || p.AllocatedSlots != 1 || p.ReadySlots != 1 || !slices.Equal(p.TemplateIDs, []string{"direct-revision"}) {
-				t.Fatalf("recent group observation does not match the direct revision and actual allocation: %+v", p)
-			}
-		case poolID(w.Namespace, r.NodeName, warmFingerprint(old)):
-			if p.RequestedSlots != 1 || p.AllocatedSlots != 0 {
-				t.Fatalf("unmet demand was not reported: %+v", p)
-			}
-		default:
-			t.Fatalf("unexpected group: %+v", p)
-		}
+	if oldDemand := demands[warmFingerprint(old)]; oldDemand.slots != 1 || oldDemand.allocated != 0 {
+		t.Fatalf("older checkpoint allocation was unexpected: %+v", oldDemand)
 	}
 	if observations != 2 {
 		t.Fatalf("logged %d allocation observations across two passes, want one per group", observations)
@@ -201,9 +152,9 @@ func TestWarmPoolPrioritizesRecentCheckpointsAndRetainsReadySlot(t *testing.T) {
 	if err := pool.reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(observed.Pools) != 1 || observed.Pools[0].PoolID != poolID(w.Namespace, r.NodeName, warmFingerprint(old)) ||
-		observed.Pools[0].AllocatedSlots != 1 {
-		t.Fatalf("expired group kept its allocation: %+v", observed.Pools)
+	demands = pool.demandSnapshot()
+	if len(demands) != 1 || demands[warmFingerprint(old)].allocated != 1 {
+		t.Fatalf("expired group kept its allocation: %+v", demands)
 	}
 	var pods core.PodList
 	if err := r.List(ctx, &pods, client.MatchingLabels{warmLabel: "true"}); err != nil {

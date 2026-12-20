@@ -4,11 +4,11 @@ import (
 	"math"
 	"testing"
 
-	"github.com/cocell-ai/cell-box/internal/boxprovider"
+	api "github.com/cocell-ai/cell-box/api/v1alpha1"
 	core "k8s.io/api/core/v1"
 )
 
-func TestResourceLimitsAreOptInForColdAndWarmPods(t *testing.T) {
+func TestResourceLimitsDetermineWarmFingerprint(t *testing.T) {
 	hashes := map[string]string{}
 	for _, tc := range []struct {
 		name   string
@@ -29,23 +29,19 @@ func TestResourceLimitsAreOptInForColdAndWarmPods(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			warm, hash, err := BuildWarmTemplates(spec.Namespace, []boxprovider.WarmTemplate{{ID: "revision-one", Slots: 1, Spec: spec}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			hash := api.WarmSpecFingerprint(cold)
 			if previous, exists := hashes[hash]; exists {
 				t.Fatalf("%s shares a warm pool with %s despite different resource limits", tc.name, previous)
 			}
 			hashes[hash] = tc.name
-			for kind, resources := range map[string]core.ResourceRequirements{"cold": cold.Spec.Container.Resources, "warm": warm[0].Spec.Container.Resources} {
-				if len(resources.Limits) != tc.limits || resources.Limits.Cpu().MilliValue() != int64(tc.cpu*1000) || resources.Limits.Memory().Value() != tc.memory*1024*1024 {
-					t.Fatalf("%s Pod limits differ from caller values: %#v", kind, resources.Limits)
-				}
-				for _, name := range []core.ResourceName{core.ResourceCPU, core.ResourceMemory} {
-					request, exists := resources.Requests[name]
-					if !exists || !request.IsZero() {
-						t.Fatalf("%s Pod has nonzero or defaulted %s request", kind, name)
-					}
+			resources := cold.Spec.Container.Resources
+			if len(resources.Limits) != tc.limits || resources.Limits.Cpu().MilliValue() != int64(tc.cpu*1000) || resources.Limits.Memory().Value() != tc.memory*1024*1024 {
+				t.Fatalf("Pod limits differ from caller values: %#v", resources.Limits)
+			}
+			for _, name := range []core.ResourceName{core.ResourceCPU, core.ResourceMemory} {
+				request, exists := resources.Requests[name]
+				if !exists || !request.IsZero() {
+					t.Fatalf("Pod has nonzero or defaulted %s request", name)
 				}
 			}
 		})

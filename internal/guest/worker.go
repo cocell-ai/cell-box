@@ -19,16 +19,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cocell-ai/cell-box/api/agentconfig"
 	"github.com/cocell-ai/cell-box/internal/guestapi"
 )
 
-const localToolHeader = "X-Cellbox-Worker-Tool"
 const workerBusyHeader = "X-Cellbox-Worker-Busy"
-const workerABI = "cellbox-worker-v1"
+const workerABI = "cellbox-worker-v2"
 
-// v4 also requires workers to preserve failed workload state across handoff.
-const supervisorCapability = "cellbox-process-control-v4"
+const supervisorCapability = "cellbox-process-control-v5"
 
 type pendingWorkKey struct{}
 
@@ -36,13 +33,11 @@ type workerStart struct {
 	Config            guestapi.Config
 	Staged            bool
 	Directory, Socket string
-	WorkloadPID       int
 }
 
 type workerState struct {
-	ABI, Identity, BoxID, Revision string
-	Active, MonitorWorkload        bool
-	WorkloadFailed                 bool `json:",omitempty"`
+	ABI, Identity, BoxID string
+	Active               bool
 }
 
 func unixTransport(path string) *http.Transport {
@@ -52,9 +47,7 @@ func unixTransport(path string) *http.Transport {
 }
 
 func lifecycleChange(r *http.Request) bool {
-	return (r.Method == "POST" && (r.URL.Path == "/v1/identity" || r.URL.Path == "/v1/activate")) ||
-		r.Method == "PUT" && (r.URL.Path == "/v1/workload" || r.URL.Path == guestapi.WorkloadSwitchPath) ||
-		r.Method == "POST" && r.URL.Path == guestapi.WorkloadSwitchPath+"/reconcile"
+	return r.Method == "POST" && (r.URL.Path == "/v1/identity" || r.URL.Path == "/v1/activate")
 }
 
 func ServeWorker(input io.Reader) error {
@@ -72,16 +65,6 @@ func ServeWorker(input io.Reader) error {
 	res.Body.Close()
 	if res.StatusCode != http.StatusOK || err != nil || capability != supervisorCapability {
 		return errors.New("incompatible supervisor process control")
-	}
-	if w.Config.WorkloadHotSwitch {
-		res, err := ctl.Get("http://supervisor/__supervisor/workload-switch")
-		if err != nil {
-			return fmt.Errorf("supervisor workload switch negotiation: %w", err)
-		}
-		res.Body.Close()
-		if res.StatusCode != http.StatusNoContent {
-			return errors.New("supervisor does not support prepared workload starts")
-		}
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -123,42 +106,6 @@ func ServeWorker(input io.Reader) error {
 	s.launch = func(cfg guestapi.Config) (*os.Process, error) {
 		return launch("/process", cfg.Command, cfg.Env[guestapi.BoxIDEnv])
 	}
-	s.launchPrepared = func(cfg guestapi.Config) (*os.Process, error) {
-		return launch("/process/prepared", preparedProcess{
-			Command: cfg.Command, ReadyFile: cfg.Env[guestapi.WorkloadReadyFileEnv], BoxID: cfg.Env[guestapi.BoxIDEnv],
-		}, "")
-	}
-	s.workloadRunning = func() (bool, error) {
-		res, err := ctl.Get("http://supervisor/process")
-		if err != nil {
-			return false, err
-		}
-		defer res.Body.Close()
-		var running bool
-		if res.StatusCode != http.StatusOK {
-			return false, errors.New("workload status unavailable")
-		}
-		if err := json.NewDecoder(res.Body).Decode(&running); err != nil {
-			return false, err
-		}
-		return running, nil
-	}
-	s.stopManagedWorkload = func() error {
-		req, err := http.NewRequest(http.MethodDelete, "http://supervisor/process", nil)
-		if err != nil {
-			return err
-		}
-		res, err := ctl.Do(req)
-		if err != nil {
-			return err
-		}
-		defer res.Body.Close()
-		if res.StatusCode != http.StatusNoContent {
-			detail, _ := io.ReadAll(io.LimitReader(res.Body, 1024))
-			return fmt.Errorf("workload stop failed: %s", bytes.TrimSpace(detail))
-		}
-		return nil
-	}
 	statePath := filepath.Join(w.Directory, "state")
 	var stateMu sync.Mutex
 	save := func() error {
@@ -166,7 +113,7 @@ func ServeWorker(input io.Reader) error {
 		defer stateMu.Unlock()
 		s.mu.Lock()
 		s.identityMu.Lock()
-		state := workerState{workerABI, s.identity, s.boxID, s.revision, s.active, s.monitorWorkload, s.workloadFailed}
+		state := workerState{workerABI, s.identity, s.boxID, s.active}
 		s.identityMu.Unlock()
 		s.mu.Unlock()
 		raw, err := json.Marshal(state)
@@ -185,14 +132,7 @@ func ServeWorker(input io.Reader) error {
 		if err = json.Unmarshal(raw, &state); err != nil || state.ABI != workerABI {
 			return errors.New("incompatible Guest handoff state")
 		}
-		s.identity, s.boxID, s.revision, s.active, s.monitorWorkload = state.Identity, state.BoxID, state.Revision, state.Active, state.MonitorWorkload
-		s.workloadFailed = state.WorkloadFailed
-		if w.WorkloadPID > 0 {
-			s.proc = &os.Process{Pid: w.WorkloadPID}
-		}
-		if s.cfg.WorkloadHotSwitch {
-			s.restoreWorkloadHandoff(w.WorkloadPID)
-		}
+		s.identity, s.boxID, s.active = state.Identity, state.BoxID, state.Active
 	case errors.Is(err, os.ErrNotExist):
 		if err = s.Start(); err != nil {
 			return err
@@ -214,11 +154,6 @@ func ServeWorker(input io.Reader) error {
 		if r.Header.Get(workerBusyHeader) == "1" {
 			r = r.WithContext(context.WithValue(r.Context(), pendingWorkKey{}, true))
 			r.Header.Del(workerBusyHeader)
-		}
-		if r.Header.Get(localToolHeader) == "1" {
-			r = localToolRequest(r)
-			r.Header.Del(localToolHeader)
-			r.Header.Set(guestapi.InstanceIDHeader, s.instanceID())
 		}
 		if r.Method == "GET" && r.URL.Path == "/healthz" {
 			out.Header().Set("X-Cellbox-Worker-ABI", workerABI)
@@ -248,27 +183,14 @@ func ServeWorker(input io.Reader) error {
 	return (&http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}).Serve(l)
 }
 
-// Account for converting the relative executable to an absolute Linux path,
-// whose bytes can each expand to six bytes when JSON encoded.
-const processJSONLimit = agentconfig.MaxCmdJSONBytes + 6*4096
-
-type preparedProcess struct {
-	Command   []string
-	ReadyFile string
-	BoxID     string
-}
+const processJSONLimit = (1 << 20) + 6*4096
 
 func (m *guestManager) launch(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && r.URL.Path == "/__supervisor/capabilities" {
 		writeJSON(w, http.StatusOK, supervisorCapability)
 		return
 	}
-	if r.Method == http.MethodGet && r.URL.Path == "/__supervisor/workload-switch" && m.cfg.WorkloadHotSwitch {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	prepared := r.URL.Path == "/process/prepared" && r.Method == http.MethodPost && m.cfg.WorkloadHotSwitch
-	if r.URL.Path != "/process" && !prepared {
+	if r.URL.Path != "/process" {
 		http.NotFound(w, r)
 		return
 	}
@@ -296,30 +218,19 @@ func (m *guestManager) launch(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	var input preparedProcess
-	if prepared {
-		if !decodeJSONLimit(w, r, &input, processJSONLimit+1024) {
-			return
-		}
-	} else {
-		if !decodeJSONLimit(w, r, &input.Command, processJSONLimit) {
-			return
-		}
-		input.BoxID = r.Header.Get(guestapi.BoxIDHeader)
+	var argv []string
+	if !decodeJSONLimit(w, r, &argv, processJSONLimit) {
+		return
 	}
-	if input.BoxID != "" && !boxIDPattern.MatchString(input.BoxID) {
+	boxID := r.Header.Get(guestapi.BoxIDHeader)
+	if boxID != "" && !boxIDPattern.MatchString(boxID) {
 		http.Error(w, "invalid workload Box ID", 400)
 		return
 	}
-	if prepared && input.ReadyFile != "" && !validWorkloadReadyFile(input.ReadyFile) {
-		http.Error(w, "invalid workload ready path", 400)
-		return
-	}
-	argv := input.Command
 	m.processMu.Lock()
 	defer m.processMu.Unlock()
 	if pid := m.workloadPIDLocked(); pid != 0 {
-		if !prepared && slices.Equal(m.command, argv) {
+		if slices.Equal(m.command, argv) {
 			writeJSON(w, 200, pid)
 			return
 		}
@@ -330,24 +241,14 @@ func (m *guestManager) launch(w http.ResponseWriter, r *http.Request) {
 	m.process, m.processDone, m.command = nil, nil, nil
 	cfg := m.cfg
 	cfg.Command = argv
-	if prepared || input.BoxID != "" {
+	if boxID != "" {
 		cfg.Env = maps.Clone(cfg.Env)
 		if cfg.Env == nil {
 			cfg.Env = make(map[string]string)
 		}
-		if input.BoxID != "" {
-			cfg.Env[guestapi.BoxIDEnv] = input.BoxID
-		}
+		cfg.Env[guestapi.BoxIDEnv] = boxID
 	}
-	start := startWorkloadWithWait
-	if prepared {
-		delete(cfg.Env, guestapi.WorkloadReadyFileEnv)
-		if input.ReadyFile != "" {
-			cfg.Env[guestapi.WorkloadReadyFileEnv] = input.ReadyFile
-		}
-		start = spawnWorkload
-	}
-	proc, done, err := start(m.self, cfg)
+	proc, done, err := spawnWorkload(m.self, cfg)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("start workload: %v", err), 500)
 		return

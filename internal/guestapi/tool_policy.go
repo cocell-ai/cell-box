@@ -17,10 +17,10 @@ const ToolPolicyDir = "/run/cellbox/tool-policy"
 
 // ToolSubject is pinned by the server. ClientID is a namespace, not authentication.
 type ToolSubject struct {
-	ClientID   string   `json:"clientId"`
-	BoxID      string   `json:"boxId"`
-	RevisionID string   `json:"revisionId"`
-	Roles      []string `json:"roles"`
+	ClientID string   `json:"clientId"`
+	BoxID    string   `json:"boxId"`
+	Image    string   `json:"image"`
+	Roles    []string `json:"roles"`
 }
 
 type toolBinding struct {
@@ -38,6 +38,7 @@ type toolPolicy struct {
 
 var policyName = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$")
 var policyBox = regexp.MustCompile("^[a-z0-9]([-a-z0-9]{0,53}[a-z0-9])?$")
+var policyImage = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$`)
 
 func (p toolPolicy) validate() error {
 	for _, tool := range p.ReadOnly {
@@ -57,8 +58,8 @@ func (p toolPolicy) validate() error {
 	}
 	seen := map[[3]string]bool{}
 	for _, b := range p.Bindings {
-		key := [3]string{b.ClientID, b.BoxID, b.RevisionID}
-		if seen[key] || !policyName.MatchString(b.ClientID) || !policyBox.MatchString(b.BoxID) || !policyName.MatchString(b.RevisionID) ||
+		key := [3]string{b.ClientID, b.BoxID, b.Image}
+		if seen[key] || !policyName.MatchString(b.ClientID) || !policyBox.MatchString(b.BoxID) || len(b.Image) > 2048 || !policyImage.MatchString(b.Image) ||
 			(b.DefaultRole != "" && !slices.Contains(b.Roles, b.DefaultRole)) {
 			return errors.New("invalid or duplicate tool role binding")
 		}
@@ -108,7 +109,7 @@ func ResolveToolRoles(dir string, subject ToolSubject, admission bool) ([]string
 	}
 	var binding toolBinding
 	for _, b := range p.Bindings {
-		if b.ClientID == subject.ClientID && b.BoxID == subject.BoxID && b.RevisionID == subject.RevisionID {
+		if b.ClientID == subject.ClientID && b.BoxID == subject.BoxID && b.Image == subject.Image {
 			binding = b
 			break
 		}

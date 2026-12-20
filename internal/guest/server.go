@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -21,28 +20,20 @@ import (
 )
 
 type Server struct {
-	cfg                 guestapi.Config
-	self                string
-	launch              func(guestapi.Config) (*os.Process, error)
-	launchPrepared      func(guestapi.Config) (*os.Process, error)
-	workloadMu          sync.Mutex
-	workloadChanging    bool
-	workloadRunning     func() (bool, error)
-	stopManagedWorkload func() error
-	tools               map[string]compiledTool
-	staged              bool
-	mu                  sync.Mutex
-	active              bool
-	restoring           bool
-	busy                int
-	revision            string
-	proc                *os.Process
-	monitorWorkload     bool
-	workloadFailed      bool
-	proxyTransport      *http.Transport
-	identityMu          sync.Mutex
-	identity            string
-	boxID               string
+	cfg            guestapi.Config
+	self           string
+	launch         func(guestapi.Config) (*os.Process, error)
+	tools          map[string]compiledTool
+	staged         bool
+	mu             sync.Mutex
+	active         bool
+	restoring      bool
+	busy           int
+	proc           *os.Process
+	proxyTransport *http.Transport
+	identityMu     sync.Mutex
+	identity       string
+	boxID          string
 }
 
 func NewServer(c guestapi.Config, self string, staged bool) (*Server, error) {
@@ -58,10 +49,6 @@ func NewServer(c guestapi.Config, self string, staged bool) (*Server, error) {
 		cfg: c, self: self, tools: tools, staged: staged, proxyTransport: transport,
 		identity: c.Env[guestapi.InstanceIDEnv], boxID: c.Env[guestapi.BoxIDEnv],
 		launch: func(cfg guestapi.Config) (*os.Process, error) { return startWorkload(self, cfg) },
-		launchPrepared: func(cfg guestapi.Config) (*os.Process, error) {
-			p, _, err := spawnWorkload(self, cfg)
-			return p, err
-		},
 	}, nil
 }
 
@@ -70,14 +57,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if instanceID := s.instanceID(); instanceID != "" {
 			w.Header().Set(guestapi.InstanceIDHeader, instanceID)
-		}
-		s.mu.Lock()
-		running, err := s.workloadAlive()
-		failed := s.workloadChanging || s.workloadFailed || s.monitorWorkload && (err != nil || !running)
-		s.mu.Unlock()
-		if failed {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "workload failed"})
-			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -89,10 +68,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /v1/files", s.fileHandler)
 	mux.HandleFunc("GET /v1/archive", s.archiveHandler)
 	mux.HandleFunc("POST /v1/restore", s.restoreHandler)
-	mux.HandleFunc("PUT /v1/workload", s.updateWorkload)
-	mux.HandleFunc("PUT "+guestapi.WorkloadSwitchPath, s.switchWorkload)
-	mux.HandleFunc("GET "+guestapi.WorkloadSwitchPath, s.getWorkloadSwitch)
-	mux.HandleFunc("POST "+guestapi.WorkloadSwitchPath+"/reconcile", s.reconcileWorkload)
 	mux.HandleFunc("POST /v1/activate", s.activateHandler)
 	mux.HandleFunc("POST /v1/quiesce", s.quiesceHandler)
 	mux.HandleFunc("POST /v1/unquiesce", s.unquiesceHandler)
@@ -101,17 +76,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/tools/{id}", s.toolHandler)
 	mux.HandleFunc("/proxy/", s.proxyHandler)
 	return s.checkInstanceID(mux)
-}
-
-// workloadAlive is called with s.mu held. Managed workers ask the process owner.
-func (s *Server) workloadAlive() (bool, error) {
-	if !s.monitorWorkload {
-		return false, nil
-	}
-	if s.workloadRunning != nil {
-		return s.workloadRunning()
-	}
-	return trackedWorkloadRunning(s.proc), nil
 }
 
 func (s *Server) instanceID() string {
@@ -147,17 +111,6 @@ func (s *Server) identityHandler(w http.ResponseWriter, r *http.Request) {
 	s.boxID = boxID
 	s.identityMu.Unlock()
 	s.loadCredentialSources()
-	recoverStaged := false
-	if s.staged && s.cfg.WorkloadHotSwitch {
-		j, err := readWorkloadJournal()
-		recoverStaged = err != nil || j.Generation != 0
-	}
-	if (!s.staged || recoverStaged) && s.cfg.Env[guestapi.WorkloadReleasesEnv] != "" {
-		if err := s.Activate(); err != nil && !s.cfg.WorkloadHotSwitch {
-			http.Error(w, "cannot start selected workload", 500)
-			return
-		}
-	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -246,11 +199,7 @@ func (s *Server) toolHandler(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.tools[id]
 	var exitCode *int
 	started := time.Now()
-	source := "api"
-	if r.Context().Value(localToolKey{}) == true {
-		source = "socket"
-	}
-	defer func() { auditTool(s.cfg.ToolSubject, id, source, started, exitCode) }()
+	defer func() { auditTool(s.cfg.ToolSubject, id, "api", started, exitCode) }()
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -354,28 +303,10 @@ func (s *Server) proxyHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) Start() error {
 	s.loadCredentialSources()
-	// Warm and cold resumable guests receive their Box identity after boot.
-	if s.staged || (s.cfg.Env[guestapi.WorkloadReleasesEnv] != "" && s.instanceID() == "") {
-		if s.cfg.WorkloadHotSwitch {
-			j, err := readWorkloadJournal()
-			if err != nil || j.Generation != 0 {
-				// A restarted Guest awaits Box binding before recovery.
-				s.mu.Lock()
-				s.workloadFailed = true
-				s.mu.Unlock()
-			}
-		}
+	if s.staged {
 		return nil
 	}
-	err := s.Activate()
-	if s.cfg.WorkloadHotSwitch {
-		// Keep the recovery API reachable when the selected workload fails.
-		if err != nil {
-			slog.Error("cannot activate selected workload", "error", err)
-		}
-		return nil
-	}
-	return err
+	return s.Activate()
 }
 
 func (s *Server) activateHandler(w http.ResponseWriter, r *http.Request) {
@@ -387,55 +318,27 @@ func (s *Server) activateHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) Activate() error {
-	s.workloadMu.Lock()
-	defer s.workloadMu.Unlock()
-	if s.cfg.WorkloadHotSwitch {
-		return s.activateHotWorkload()
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.active || s.restoring {
-		if s.active {
-			running, err := s.workloadAlive()
-			if s.workloadFailed || s.monitorWorkload && (err != nil || !running) {
-				return errors.New("workload has exited")
-			}
-			return nil
-		}
+	if s.restoring {
 		return errors.New("restore in progress")
 	}
-	cfg, revision, v2, err := s.selectedWorkload()
-	if err != nil {
-		return err
-	}
-	if len(cfg.Command) == 0 {
-		if v2 {
-			if err := setupSelectedRelease(s.self, cfg, filepath.Join(cfg.Env[guestapi.WorkloadReleasesEnv], "versions", revision)); err != nil {
-				return err
-			}
-		}
-		s.revision = revision
-		s.active = true
+	if s.active {
 		return nil
 	}
-	// StartWorkload retains the process and reports a startup failure immediately.
-	p, err := s.launch(cfg)
-	if err != nil {
-		return err
+	if len(s.cfg.Command) > 0 {
+		p, err := s.launch(s.cfg)
+		if err != nil {
+			return err
+		}
+		s.proc = p
 	}
-	s.proc, s.revision, s.monitorWorkload = p, revision, v2
 	s.active = true
 	return nil
 }
 
 func (s *Server) ListenAndServe() error {
-	if err := serveLocalTools(s.cfg, s.self, s.beginCommand, s.endCommand); err != nil {
-		return err
-	}
 	if err := s.Start(); err != nil {
-		return err
-	}
-	if err := s.startToolSocket(); err != nil {
 		return err
 	}
 	server := &http.Server{Addr: fmt.Sprintf("0.0.0.0:%d", guestapi.Port), Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
@@ -444,8 +347,6 @@ func (s *Server) ListenAndServe() error {
 
 func (s *Server) Shutdown() {
 	s.proxyTransport.CloseIdleConnections()
-	s.workloadMu.Lock()
-	defer s.workloadMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.proc != nil {
@@ -462,7 +363,7 @@ func (s *Server) endCommand() { s.mu.Lock(); s.busy--; s.mu.Unlock() }
 func (s *Server) quiesceHandler(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.workloadChanging || s.busy > 0 || r.Context().Value(pendingWorkKey{}) == true {
+	if s.busy > 0 || r.Context().Value(pendingWorkKey{}) == true {
 		http.Error(w, "guest has active commands", 409)
 		return
 	}

@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import sys
 import subprocess
 import time
 import urllib.error
@@ -21,11 +22,62 @@ import urllib.request
 
 
 CLIENT_ID = "waitports-e2e-20261029"
-BASE_IMAGE = "docker.io/library/alpine:3.20"
 PROFILE_ID = "cocell-k8s-resumable"
 MANAGEMENT_PORT = 40000
 APP_PORT = 8000
 EXTRA_PORT = 8011
+
+
+PORT_FIXTURE = '''import json, os, threading, time, uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+STATE = {"instance": uuid.uuid4().hex, "count": 0, "started": time.time(), "pid": os.getpid()}
+extra = None
+
+class ExtraHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"ok\\n"
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *_):
+        pass
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self, code, value):
+        body = json.dumps(value).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def do_GET(self):
+        if self.path != "/state":
+            self.reply(404, {"error": "not found"})
+            return
+        STATE["count"] += 1
+        self.reply(200, STATE)
+    def do_POST(self):
+        global extra
+        if self.path == "/open-extra":
+            if extra is None:
+                extra = ThreadingHTTPServer(("0.0.0.0", 8011), ExtraHandler)
+                threading.Thread(target=extra.serve_forever, daemon=True).start()
+            self.reply(200, {"listening": 8011})
+        elif self.path == "/close-extra":
+            if extra is not None:
+                extra.shutdown()
+                extra.server_close()
+                extra = None
+            self.reply(200, {"closed": 8011})
+        else:
+            self.reply(404, {"error": "not found"})
+    def log_message(self, *_):
+        pass
+
+ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
+'''
 
 
 class ResumePorts:
@@ -41,7 +93,7 @@ class ResumePorts:
             "context": args.context,
             "namespace": args.namespace,
             "createdAt": utc_now(),
-            "resources": {"boxes": [], "volumes": [], "templates": [], "revisions": [], "operations": []},
+            "resources": {"boxes": [], "volumes": [], "operations": []},
             "evidence": {},
         }
 
@@ -60,7 +112,7 @@ class ResumePorts:
         if self.state.get("context") != self.args.context or self.state.get("namespace") != self.args.namespace:
             raise RuntimeError("state file Kubernetes target does not match arguments")
         self.state.setdefault("resources", {})
-        for key in ("boxes", "volumes", "templates", "revisions", "operations"):
+        for key in ("boxes", "volumes", "operations"):
             self.state["resources"].setdefault(key, [])
         self.state.setdefault("evidence", {})
 
@@ -120,18 +172,21 @@ class ResumePorts:
     def box(self, box_id):
         return self.request("GET", "/v1/boxes/" + self.api_path(box_id))
 
-    def create_box(self, revision_id, label):
-        op = self.submit("/v1/boxes", {"ownerKey": CLIENT_ID, "revisionId": revision_id})
+    def create_box(self, image, label):
+        op = self.submit("/v1/boxes", {"ownerKey": CLIENT_ID, "profileId": PROFILE_ID, "image": image})
         box_id = op.get("targetId")
         if not box_id:
             raise RuntimeError("create operation did not return a Box targetId")
-        record = {"id": box_id, "label": label, "revisionId": revision_id, "createOperationId": op["id"]}
+        record = {"id": box_id, "label": label, "sourceImage": image, "createOperationId": op["id"]}
         if not any(item["id"] == box_id for item in self.state["resources"]["boxes"]):
             self.state["resources"]["boxes"].append(record)
         self.save()
         self.wait(op)
         current = self.box(box_id)
         self.capture_box_resources(record, current)
+        if "@sha256:" not in current.get("image", ""):
+            raise RuntimeError("Box image is not pinned: " + json.dumps(current))
+        record["image"] = current["image"]
         self.save()
         return current
 
@@ -175,91 +230,6 @@ class ResumePorts:
                 last = str(error)
             time.sleep(0.5)
         raise TimeoutError("counter did not start: " + repr(last))
-
-    def create_template(self, label):
-        template = self.request("POST", "/v1/templates", {
-            "name": CLIENT_ID + "-" + label + "-" + self.state["runToken"],
-            "description": "Resume wait-port acceptance test",
-            "defaultWarmSlots": 0,
-        }, expected=201)
-        record = {"id": template["id"], "label": label, "name": template.get("name")}
-        self.state["resources"]["templates"].append(record)
-        self.save()
-        return template
-
-    def create_revision(self, template_id, label):
-        app = '''import json, os, threading, time, uuid
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
-STATE = {"instance": uuid.uuid4().hex, "count": 0, "started": time.time(), "pid": os.getpid()}
-extra = None
-
-class ExtraHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        body = b"ok\\n"
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-    def log_message(self, *_):
-        pass
-
-class Handler(BaseHTTPRequestHandler):
-    def reply(self, code, value):
-        body = json.dumps(value).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-    def do_GET(self):
-        if self.path != "/state":
-            self.reply(404, {"error": "not found"})
-            return
-        STATE["count"] += 1
-        self.reply(200, STATE)
-    def do_POST(self):
-        global extra
-        if self.path == "/open-extra":
-            if extra is None:
-                extra = ThreadingHTTPServer(("0.0.0.0", 8011), ExtraHandler)
-                threading.Thread(target=extra.serve_forever, daemon=True).start()
-            self.reply(200, {"listening": 8011})
-        elif self.path == "/close-extra":
-            if extra is not None:
-                extra.shutdown()
-                extra.server_close()
-                extra = None
-            self.reply(200, {"closed": 8011})
-        else:
-            self.reply(404, {"error": "not found"})
-    def log_message(self, *_):
-        pass
-
-ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
-'''
-        build = "mkdir -p /opt/cellbox && cat > /opt/cellbox/port-test.py <<'CELLBOX_E2E_PY'\n" + app + "CELLBOX_E2E_PY\nchmod 0644 /opt/cellbox/port-test.py"
-        run = ("docker run --entrypoint /usr/local/bin/python3 --workdir /home/agent/workspace "
-               + BASE_IMAGE + " /opt/cellbox/port-test.py")
-        op = self.submit("/v1/templates/" + self.api_path(template_id) + "/revisions", {
-            "userVersion": "1.01",
-            "profileId": PROFILE_ID,
-            "baseImage": BASE_IMAGE,
-            "runCommand": run,
-            "buildCommand": build,
-            "warmSlots": 0,
-        })
-        operation = self.wait(op)
-        revision_id = (operation.get("result") or {}).get("revisionId")
-        if not revision_id:
-            raise RuntimeError("revision build operation did not return revisionId")
-        revision = self.request("GET", "/v1/template-revisions/" + self.api_path(revision_id))
-        record = {"id": revision_id, "templateId": template_id, "label": label, "version": revision.get("version"), "image": revision.get("image")}
-        self.state["resources"]["revisions"].append(record)
-        self.save()
-        if "@sha256:" not in revision.get("image", ""):
-            raise RuntimeError("built revision image is not immutable: " + json.dumps(revision))
-        return revision
 
     def suspend_box(self, box_id):
         self.action(box_id, "suspend")
@@ -335,7 +305,7 @@ ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
                 if owned:
                     candidates = owned
                 if len(candidates) > 1:
-                    raise RuntimeError("multiple warm Pods match the exact revision image; refusing ambiguous Guest access")
+                    raise RuntimeError("multiple warm Pods match the exact runtime image; refusing ambiguous Guest access")
                 if len(candidates) == 1:
                     candidate = candidates[0]
                     pod_ip = candidate.get("status", {}).get("podIP")
@@ -391,34 +361,28 @@ ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
             time.sleep(0.5)
         raise TimeoutError("restored Guest proxy did not expose the saved Box instance: " + repr(last))
 
-    def wait_warm_ready(self, revision_id, seconds=240):
+    def wait_warm_ready(self, runtime_image, seconds=240):
         deadline = time.monotonic() + seconds
-        path = "/v1/template-revisions/" + self.api_path(revision_id) + "/warm-pool"
-        last = None
+        last = []
         while time.monotonic() < deadline:
-            last = self.request("GET", path)
-            pool = last.get("pool") or {}
-            if not last.get("stale") and last.get("syncStatus") == "applied" and pool.get("readySlots", 0) >= 1:
-                self.state["evidence"]["warmReady"] = {"revision": revision_id, "pool": last, "observedAt": utc_now()}
+            rows = self.kube("get", "pods", "-l", "cellbox.jingyugao.github.io/warm-pool=true").get("items", [])
+            last = [pod for pod in rows
+                    if not pod.get("metadata", {}).get("ownerReferences")
+                    and not pod.get("metadata", {}).get("deletionTimestamp")
+                    and not pod.get("spec", {}).get("schedulingGates")
+                    and pod.get("status", {}).get("podIP")
+                    and any(container.get("image") == runtime_image for container in pod.get("spec", {}).get("containers", []))]
+            if last:
+                self.state["evidence"]["warmReady"] = {"image": runtime_image, "pods": last, "observedAt": utc_now()}
                 self.save()
                 return last
             time.sleep(1)
-        raise TimeoutError("warm pool did not become ready: " + json.dumps(last))
-
-    def patch_revision(self, revision_id, **changes):
-        current = self.request("GET", "/v1/template-revisions/" + self.api_path(revision_id))
-        result = self.request("PATCH", "/v1/template-revisions/" + self.api_path(revision_id), {
-            "expectedGeneration": current["generation"], **changes,
-        })
-        self.save()
-        return result
+        raise TimeoutError("warm Pod did not become available: " + json.dumps(last))
 
     def prepare_legacy(self):
         if self.state_path.exists():
             raise RuntimeError("state file already exists; refuse to overwrite resources")
-        template = self.create_template("legacy")
-        revision = self.create_revision(template["id"], "legacy")
-        box = self.create_box(revision["id"], "legacy")
+        box = self.create_box(self.args.source_image, "legacy")
         state = self.initial_state(box["id"])
         self.state["evidence"]["legacyInitialState"] = state
         self.state["evidence"]["legacyPreparedAt"] = utc_now()
@@ -427,7 +391,7 @@ ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
         self.state["phase"] = "prepared-legacy"
         self.state["preparedAt"] = utc_now()
         self.save()
-        print(json.dumps({"phase": self.state["phase"], "boxId": box["id"], "templateId": template["id"], "revisionId": revision["id"], "instance": state.get("instance")}, indent=2))
+        print(json.dumps({"phase": self.state["phase"], "boxId": box["id"], "image": box["image"], "instance": state.get("instance")}, indent=2))
 
     def verify(self):
         self.load()
@@ -448,9 +412,7 @@ ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
         self.save()
         self.suspend_box(legacy["id"])
 
-        template = self.create_template("current")
-        revision = self.create_revision(template["id"], "current")
-        box = self.create_box(revision["id"], "current")
+        box = self.create_box(self.args.source_image, "current")
         initial_new = self.initial_state(box["id"])
         self.state["evidence"]["currentInitialState"] = initial_new
         self.save()
@@ -469,7 +431,6 @@ ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
             raise RuntimeError("warm verification requires completed custom resume and no previous delayed resume")
         record = self.find_box("current")
         box = self.box(record["id"])
-        revision = self.request("GET", "/v1/template-revisions/" + self.api_path(record["revisionId"]))
         initial_new = self.state["evidence"]["currentInitialState"]
         before_warm = self.state["evidence"].get("podBeforeWarmResume")
         if before_warm is None:
@@ -480,11 +441,9 @@ ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
             self.suspend_box(box["id"])
         elif box.get("phase") != "suspended":
             raise RuntimeError("warm verification requires a running or suspended Box")
-        self.patch_revision(revision["id"], warmSlots=1)
-        pool = self.wait_warm_ready(revision["id"])
-        warm_pods = self.kube("get", "pods", "-l", "cellbox.jingyugao.github.io/warm-pool=true").get("items", [])
+        runtime_image = before_warm["cr"]["spec"]["container"]["image"]
+        warm_pods = self.wait_warm_ready(runtime_image)
         self.state["evidence"]["warmPoolBeforeResume"] = {
-            "status": pool,
             "pods": [{"name": p["metadata"]["name"], "uid": p["metadata"].get("uid"), "nodeName": p.get("spec", {}).get("nodeName")} for p in warm_pods],
         }
         self.save()
@@ -495,7 +454,7 @@ ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
         self.state["evidence"]["delayedResume"] = {"operationId": pending_op["id"], "ports": ports, "startedAt": utc_now()}
         self.save()
         old_pod_uid = (before_warm.get("pod") or {}).get("metadata", {}).get("uid")
-        runtime, pod_ip = self.current_pod_ip(box["id"], revision["image"], old_pod_uid)
+        runtime, pod_ip = self.current_pod_ip(box["id"], runtime_image, old_pod_uid)
         self.wait_guest_control(box["id"], pod_ip)
         observed_state = self.wait_guest_instance(pod_ip, initial_new)
         observed_op = self.get_operation(pending_op["id"])
@@ -533,6 +492,9 @@ ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
             raise RuntimeError("warm-resume Pod UID evidence is missing")
         if old_pod == new_pod:
             raise RuntimeError("warm resume unexpectedly reused the suspended Pod")
+        warm_uids = {pod["metadata"].get("uid") for pod in warm_pods}
+        if new_pod not in warm_uids:
+            raise RuntimeError("resume did not adopt a previously observed warm Pod")
         self.state["evidence"]["warmResume"] = warm_evidence
         self.state["phase"] = "verified-resume"
         self.state["verifiedAt"] = utc_now()
@@ -618,34 +580,13 @@ ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
                 errors.append(f"delete volume {volume_id}: {error}")
                 self.state["cleanupErrors"] = errors[:]
                 self.save()
-        for template in self.state["resources"]["templates"]:
-            try:
-                current = self.request("GET", "/v1/templates/" + self.api_path(template["id"]))
-                self.request("PATCH", "/v1/templates/" + self.api_path(template["id"]), {
-                    "expectedGeneration": current["generation"], "stableRevisionId": "",
-                })
-                template["stableRevisionCleared"] = True
-                self.save()
-            except Exception as error:
-                errors.append(f"clear stable revision for template {template['id']}: {error}")
-                self.state["cleanupErrors"] = errors[:]
-                self.save()
-        for revision in self.state["resources"]["revisions"]:
-            try:
-                self.patch_revision(revision["id"], warmSlots=0, status="retired")
-                revision["retired"] = True
-                self.save()
-            except Exception as error:
-                errors.append(f"retire revision {revision['id']}: {error}")
-                self.state["cleanupErrors"] = errors[:]
-                self.save()
         self.state["cleanupErrors"] = errors
         self.state["phase"] = "cleanup-complete" if not errors else "cleanup-incomplete"
         self.state["cleanedAt"] = utc_now()
         self.save()
         if errors:
             raise RuntimeError("cleanup incomplete: " + "; ".join(errors))
-        print(json.dumps({"phase": self.state["phase"], "boxes": self.state["resources"]["boxes"], "volumes": self.state["resources"]["volumes"], "revisionsRetired": [r["id"] for r in self.state["resources"]["revisions"]], "templatesPreserved": [t["id"] for t in self.state["resources"]["templates"]]}, indent=2))
+        print(json.dumps({"phase": self.state["phase"], "boxes": self.state["resources"]["boxes"], "volumes": self.state["resources"]["volumes"]}, indent=2))
 
 
 def utc_now():
@@ -660,10 +601,17 @@ def parse_args():
     parser.add_argument("--context", default="k3s")
     parser.add_argument("--namespace", default="cell-box")
     parser.add_argument("--ssh", default="ubuntu")
-    return parser.parse_args()
+    parser.add_argument("--source-image", help="Digest of an image whose entrypoint runs the port fixture")
+    args = parser.parse_args()
+    if args.phase != "cleanup" and "@sha256:" not in (args.source_image or ""):
+        parser.error("--source-image must use repository@sha256:digest")
+    return args
 
 
 def main():
+    if sys.argv[1:] == ["--print-fixture"]:
+        print(PORT_FIXTURE, end="")
+        return
     suite = ResumePorts(parse_args())
     try:
         if suite.args.phase == "prepare-legacy":

@@ -1,6 +1,6 @@
 # Warm pool
 
-The warm pool prepares Pods and gVisor root sandboxes ahead of time, so resuming from a checkpoint does not have to create a Pod inside the request. This page explains where warm demand comes from, how slots are created and retired, which resumes hit the pool, and how to observe it. For API fields see the [REST quick start](rest-quickstart.md) and the [Go SDK guide](go-sdk.md); for the call chain see [architecture](architecture.md). Terms are defined in [concepts](concepts.md).
+The warm pool prepares Pods and gVisor root sandboxes ahead of time, so resuming from a checkpoint does not have to create a Pod inside the request. This page explains where warm demand comes from, how slots are created and retired, which resumes hit the pool, and how to observe it. For API fields see the [REST quick start](rest-quickstart.md); for the call chain see [architecture](architecture.md). Terms are defined in [concepts](concepts.md).
 
 With a warm-pool hit on the same node, processes in the Box are running again in about 100 ms, also with 1 GB of memory in the Pod (see [the sample measurement](#8-sample-measurement) for the conditions).
 

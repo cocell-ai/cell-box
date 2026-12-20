@@ -1,6 +1,6 @@
 # Cellbox workflow and template semantics
 
-This page describes how the resources relate in the current version and where the boundaries of use are. Before installing, read [deployment and upgrade](deployment.md) and [node installation](node-installation.md). For runnable examples see the [Go SDK guide](go-sdk.md) and the [REST quickstart](rest-quickstart.md). For terms, see [Concepts and terminology](concepts.md). The full HTTP contract is the [OpenAPI document](../api/openapi.yaml).
+This page describes how the resources relate in the current version and where the boundaries of use are. Before installing, read [deployment and upgrade](deployment.md) and [node installation](node-installation.md). For runnable examples see the [REST quickstart](rest-quickstart.md). For terms, see [Concepts and terminology](concepts.md). The full HTTP contract is the [OpenAPI document](../api/openapi.yaml).
 
 ## Resource relationships
 
@@ -11,11 +11,11 @@ This page describes how the resources relate in the current version and where th
 | Template | A family of revisions. Holds a name, a description, `defaultWarmSlots` (kept for compatibility; no longer decides warm-pool demand) and an optional `stableRevisionId` |
 | Revision | The result of one successful build. Fixes the image digest, the build inputs and the runtime configuration. Its description, `active`/`retired` status and `warmSlots` (kept for compatibility; no longer decides warm-pool demand) can be changed |
 | Warm pool | Prepared slots shared by compatible runtime configurations, used to speed up checkpoint restore. Created and released automatically based on the checkpoints that exist on the node. It does not belong to any one Box. See [warm pool](warm-pool.md) |
-| Box | A running or suspended instance created from a revision, pinned to the revision resolved when it was created. The SDK calls it a Sandbox |
+| Box | A running or suspended instance created from a revision, pinned to the revision resolved when it was created. |
 | Operation | An asynchronous task: build, create, exec, lifecycle change. Track the result with the Operation ID |
 | Exec | The record of one time-limited command, with exit code, stdout and stderr |
 
-The API has no built-in client authentication. When you expose it, put a gateway in front that verifies identity and controls which client namespaces a caller may use. The token in the SDK is only sent to that gateway, as a Bearer header.
+The API has no built-in client authentication. When you expose it, put a gateway in front that verifies identity and controls which client namespaces a caller may use.
 
 ## Single-process operation
 
@@ -26,7 +26,7 @@ The Cellbox custom resource in Kubernetes remains the durable record of a Box an
 ## From image to Box
 
 1. Create a template and set its description. There is no runnable image yet and no warm pool.
-2. Build a revision for the template. Provide `userVersion`, `baseImage` and `profileId`, and optionally `buildCommand` and `runCommand`.
+2. Build a revision for the template. Provide `userVersion`, `baseImage` and `profileId`.
 3. Wait for the build Operation to succeed and read `result.revisionId`. The base image tag is resolved to a digest, and the build injects the Cellbox guest.
 4. Point the template's stable pointer at the new revision. A successful build does not move the pointer by itself. Warm pools need no separate switch: once a Box of this revision is suspended and produces a checkpoint, a warm pool appears automatically.
 5. Create a Box with `templateId` to follow the stable revision at that moment, or with `revisionId` to pin a version. Pass exactly one of the two.
@@ -34,9 +34,7 @@ The Cellbox custom resource in Kubernetes remains the durable record of a Box an
 
 Creating a Box no longer accepts the old flow of choosing an image by `profileId` alone. `ownerKey` is a label tying the Box to your own records; it is not unique and is not used to de-duplicate. Submitting a request again creates an independent request. If a request times out or the connection drops, query the Box and the Operation first, then decide whether to retry.
 
-`buildCommand` runs during the image build as `/bin/sh -c` with root privileges, and can install extra tools, for example `npm install -g ...`. The base image must provide the shell and package manager you need, and the installed files must be usable by the Box's agent user. Build inputs are stored, so do not put passwords or tokens in the command.
 
-`runCommand` is a configuration input written in literal `docker run ...` syntax that expresses the start command, environment variables, working directory and ports. The server parses these fields. It does not run a Docker command and does not rewrite the image's OCI ENTRYPOINT. It must reference the same base image as `baseImage`. For details and limits see the [Go SDK guide](go-sdk.md).
 
 ## Versions and the stable pointer
 
@@ -77,15 +75,14 @@ For a Kubernetes profile, `GET /v1/templates/{id}/runtime` lists the current cus
 
 ## Commands, files and lifecycle
 
-The SDK provides `Commands.Run`, `Files.Read/Write/Open/List`, `Suspend/Resume` and more. Runnable examples are in [`sdk/go/examples`](../sdk/go/examples); the commands to run them are in the [Go SDK guide](go-sdk.md).
 
 A command must have a time limit. The server default is 30 seconds and the maximum is 5 minutes. There is no PTY and no streamed output. A successful Operation means an Exec result was obtained; whether the business command succeeded still depends on its exit code. Start a long-running business process as the workload of a revision.
 
-File paths are relative to the profile's workspace. Absolute paths, parent-directory traversal and following symbolic links are rejected. Writes are limited to 16 MiB, and the SDK `Read` buffer is limited to 16 MiB; download large files with `Open` and close the returned stream. The parent directory must exist first, a write overwrites the existing content, and it is not atomic. File access never resumes a suspended Box.
+File paths are relative to the profile's workspace. Absolute paths, parent-directory traversal and following symbolic links are rejected. Writes are limited to 16 MiB. The parent directory must exist first, a write overwrites the existing content, and it is not atomic. File access never resumes a suspended Box.
 
 The Kubernetes provider supports `running -> suspend -> suspended -> resume -> running`, restoring process state from a checkpoint on the same node. The Docker provider supports only basic create, query, commands, files, direct service proxying and destroy. Suspend and resume, archive restore, activating a staged Box, and the protected tool and credential endpoints return `UNSUPPORTED_CAPABILITY`. A running command can make a lifecycle operation return `BUSY`.
 
-The Box generation and the template generation are different concepts. The Box generation can change after resume. The SDK's `Resume` and `Activate` return a new handle that you must use from then on; REST callers should read the Box generation again. A runtime that is ready is not necessarily healthy at the business level.
+The Box generation and the template generation are different concepts. The Box generation can change after resume. Read the Box generation again after resume or activation. A runtime that is ready is not necessarily healthy at the business level.
 
 In-place upgrade, same-ID rebuild, `ensure-running`, manual `reconcile`, leases, domain route registration and the old `/v1/images*` endpoints have been removed. After upgrading a template, create new Boxes. To migrate a workspace, the layer above composes suspend, archive, create-and-restore, verify and activate. The `Idempotency-Key` in a request is ignored.
 
@@ -93,6 +90,6 @@ In-place upgrade, same-ID rebuild, `ensure-running`, manual `reconcile`, leases,
 
 A `202` from a lifecycle, create, command or build request only means the request was accepted. Keep the Operation ID and query the result. Cellbox does not promise request replay. A network timeout does not tell you whether the request was accepted, so query state first and do not automatically resend a command, build or archive. After a server restart, a runtime Operation whose outcome cannot be confirmed fails with `UNKNOWN_OUTCOME` and is not rerun. Cancelling a client context only stops the local wait; a template build can be cancelled explicitly through its Operation ID.
 
-Destroy a Box with `POST /v1/boxes/{id}:destroy` or the SDK `Destroy`, and wait for it to finish. It does not implicitly cancel a command that is running. The example programs try to clean up the Boxes they create but keep the template and revision. Real applications should also use a separate cleanup timeout and handle failures.
+Destroy a Box with `POST /v1/boxes/{id}:destroy`, and wait for it to finish. It does not implicitly cancel a command that is running. The example programs try to clean up the Boxes they create but keep the template and revision. Real applications should also use a separate cleanup timeout and handle failures.
 
 Archive is supported only for suspended or failed Kubernetes Boxes. It requires a persistent HOME, archive support on the node and a configured S3-compatible object store. It does not suspend or resume the source Box automatically. A restore creates a new blank staged Box, which the caller activates explicitly after credentials are configured. A restore candidate that fails is not retried automatically and should be destroyed by the caller. Docker does not support archive or restore. For the exact requests see the [OpenAPI document](../api/openapi.yaml).

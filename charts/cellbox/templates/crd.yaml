@@ -89,19 +89,6 @@ spec:
                   x-kubernetes-validations:
                     - rule: self == oldSelf
                       message: sharedReadOnlyHostPath is immutable
-                workloadHotSwitch:
-                  type: boolean
-                  x-kubernetes-validations:
-                    - rule: self == oldSelf
-                      message: workloadHotSwitch is immutable
-                harnessHostPath:
-                  type: string
-                  minLength: 2
-                  maxLength: 4096
-                  pattern: '^/.*$'
-                  x-kubernetes-validations:
-                    - rule: self == oldSelf
-                      message: harnessHostPath is immutable
                 debugReadOnlyHostPath:
                   type: string
                   minLength: 2
@@ -112,9 +99,7 @@ spec:
                       message: debugReadOnlyHostPath is immutable
                 debugReadWriteHostPath:
                   description: >-
-                    Canonical absolute host path for writable debug HOME. With workloadHotSwitch, it must be
-                    disjoint from the node base's workload-selectors directory. Use the actual host path and
-                    avoid symlink and bind-mount aliases.
+                    Canonical absolute host path for writable debug HOME.
                   type: string
                   minLength: 2
                   maxLength: 4096

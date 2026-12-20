@@ -27,22 +27,6 @@ func trackWorkload(cmd *exec.Cmd) <-chan struct{} {
 	return done
 }
 
-func trackedWorkloadRunning(p *os.Process) bool {
-	if p == nil {
-		return false
-	}
-	v, ok := trackedWorkloads.Load(p)
-	if !ok {
-		return false
-	}
-	select {
-	case <-v.(<-chan struct{}):
-		return false
-	default:
-		return true
-	}
-}
-
 func stopWorkload(p *os.Process) error {
 	v, ok := trackedWorkloads.Load(p)
 	if !ok {

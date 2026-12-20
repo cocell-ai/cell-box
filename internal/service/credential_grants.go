@@ -17,7 +17,7 @@ func (s *Service) toolPolicyDir(p Profile) string {
 }
 
 func trustedToolProfile(p Profile) bool {
-	return p.Provider == "resumable-k8s-pod" && !p.AutoTrustImportedImages && slices.Contains(p.TrustedToolImages, p.Image) && p.Guest.Env[guestapi.ReleaseToolsEnv] == ""
+	return p.Provider == "resumable-k8s-pod" && !p.AutoTrustImportedImages && slices.Contains(p.TrustedToolImages, p.Image)
 }
 
 func (s *Service) admitToolRoles(b *boxRecord, requested []string) error {
@@ -29,7 +29,7 @@ func (s *Service) admitToolRoles(b *boxRecord, requested []string) error {
 		}
 		return nil
 	}
-	subject := guestapi.ToolSubject{ClientID: b.ClientID, BoxID: b.Box.ID, RevisionID: b.Box.RevisionID, Roles: requested}
+	subject := guestapi.ToolSubject{ClientID: b.ClientID, BoxID: b.Box.ID, Image: p.Image, Roles: requested}
 	roles, grants, err := guestapi.ResolveToolRoles(s.toolPolicyDir(*p), subject, true)
 	if os.IsNotExist(err) && len(requested) == 0 {
 		return nil
@@ -85,7 +85,7 @@ func (s *Service) checkCredentialHomes(b boxRecord) error {
 		return nil
 	}
 	sub := g.ToolSubject
-	if sub == nil || sub.ClientID != b.ClientID || sub.BoxID != b.Box.ID || sub.RevisionID != b.Box.RevisionID || !trustedToolProfile(b.Profile) {
+	if sub == nil || sub.ClientID != b.ClientID || sub.BoxID != b.Box.ID || sub.Image != b.Profile.Image || !trustedToolProfile(b.Profile) {
 		return apiError("FORBIDDEN", "Invalid tool binding")
 	}
 	_, grants, err := guestapi.ResolveToolRoles(s.toolPolicyDir(b.Profile), *sub, false)

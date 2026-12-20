@@ -10,7 +10,6 @@ import io
 import json
 import os
 from pathlib import Path
-import shlex
 import socket
 import subprocess
 import sys
@@ -37,15 +36,14 @@ class Suite:
         self.base = ""
         self.boxes = []
         self.archives = []
-        self.revisions = []
-        self.template = None
+        self.volumes = set()
         self.started = time.monotonic()
         self.report = {
             "runId": self.run_id, "clientId": self.client, "status": "running",
             "context": args.context, "namespace": args.namespace,
             "sourceImage": args.source_image, "checks": [], "timings": {},
             "skipped": [],
-            "resources": {"boxes": [], "archives": [], "revisions": self.revisions},
+            "resources": {"boxes": [], "archives": []},
         }
 
     def save(self, name, value):
@@ -152,12 +150,13 @@ class Suite:
     def box(self, box_id):
         return self.request("GET", "/v1/boxes/" + box_id)
 
-    def create(self, *, revision=None, template=None, archive=None, accept_image_change=False, headers=None):
+    def create(self, *, image=None, archive=None, accept_image_change=False, headers=None, mounts=None):
         data = {"ownerKey": self.run_id}
-        if revision:
-            data["revisionId"] = revision
-        if template:
-            data["templateId"] = template
+        if image:
+            data["image"] = image
+            data["profileId"] = self.args.profile_id
+        if mounts:
+            data["mounts"] = mounts
         path = "/v1/boxes"
         if archive:
             path += ":restore"
@@ -168,7 +167,13 @@ class Suite:
         self.report["resources"]["boxes"].append(op["targetId"])
         self.save("report", self.report)
         self.wait(op)
-        return self.box(op["targetId"]), op
+        box = self.box(op["targetId"])
+        if box.get("homeVolumeId"):
+            self.volumes.add(box["homeVolumeId"])
+        for mount in box.get("mounts", []):
+            if mount.get("volumeId"):
+                self.volumes.add(mount["volumeId"])
+        return box, op
 
     def action(self, box_id, action, generation=None):
         data = {"expectedGeneration": generation} if generation else None
@@ -203,47 +208,18 @@ class Suite:
             result["pod"] = self.k("get", "pod", cr["status"]["podName"])
         return result
 
-    def warm(self, revision, ready=True):
-        def accept(value):
-            pool = value.get("pool")
-            if value.get("stale") or value.get("syncStatus") != "applied":
-                return False
-            return bool(pool and pool["readySlots"] >= 1) if ready else not pool
-        value = self.eventually("warm pool ready" if ready else "warm demand withdrawal", lambda: self.request(
-            "GET", f"/v1/template-revisions/{revision}/warm-pool"), accept, 240)
-        self.save("warm-" + revision + ("-ready" if ready else "-disabled"), value)
-        return value
+    def warm_candidates(self, image):
+        def eligible(pod):
+            metadata = pod.get("metadata", {})
+            spec = pod.get("spec", {})
+            return (not metadata.get("ownerReferences") and not metadata.get("deletionTimestamp")
+                    and not spec.get("schedulingGates") and pod.get("status", {}).get("podIP")
+                    and any(container.get("image") == image for container in spec.get("containers", [])))
 
-    def patch_revision(self, revision, **changes):
-        current = self.request("GET", "/v1/template-revisions/" + revision)
-        return self.request("PATCH", "/v1/template-revisions/" + revision,
-                            {"expectedGeneration": current["generation"], **changes})
-
-    def stable(self, revision):
-        current = self.request("GET", "/v1/templates/" + self.template["id"])
-        self.template = self.request("PATCH", "/v1/templates/" + current["id"], {
-            "expectedGeneration": current["generation"], "stableRevisionId": revision,
-        })
-
-    def build(self, tool_version):
-        script = '#!/bin/sh\nprintf "%s\\n" "' + tool_version + '"\n'
-        command = "printf '%s' " + shlex.quote(script) + " > /usr/local/bin/cellbox-e2e-tool && chmod 755 /usr/local/bin/cellbox-e2e-tool"
-        run = ("docker run --env " + shlex.quote("COUNTER_MARKER_PATH=" + self.workspace + "/marker")
-               + " --env COUNTER_MEMORY_MIB=32 --workdir " + shlex.quote(self.workspace)
-               + " " + shlex.quote(self.args.source_image) + " /server")
-        op = self.wait(self.submit(f"/v1/templates/{self.template['id']}/revisions", {
-            "userVersion": "1.01", "profileId": self.args.profile_id, "baseImage": self.args.source_image,
-            "runCommand": run, "buildCommand": command,
-        }))
-        revision = self.request("GET", "/v1/template-revisions/" + op["result"]["revisionId"])
-        self.revisions.append(revision["id"])
-        self.check("@sha256:" in revision["image"] and "@sha256:" in revision["resolvedBaseImage"], "Images must be pinned")
-        self.check(revision["warmSlots"] == 1, "Revision did not inherit template warm slots")
-        logs = self.request("GET", f"/v1/operations/{op['id']}/logs?offset=0&limit=65536")
-        self.check(logs["eof"] and "Published image:" in logs["text"], "Missing completed build logs")
-        self.save("revision-" + revision["id"], revision)
-        self.save("build-logs-" + op["id"], logs)
-        return revision
+        pods = self.eventually("available warm Pod",
+                               lambda: self.k("get", "pods", "-l", "cellbox.jingyugao.github.io/warm-pool=true")["items"],
+                               lambda rows: any(eligible(pod) for pod in rows), 240)
+        return [pod for pod in pods if eligible(pod)]
 
     def same_state(self, before, after):
         for key in ("count", "started", "instance", "memory_bytes", "memory_sha256", "marker", "pid"):
@@ -279,29 +255,28 @@ class Suite:
         self.check(profile["provider"] == "resumable-k8s-pod", "Full suite requires Kubernetes checkpoint support")
         self.check(profile["capabilities"]["archives"] == "stopped-workspace", "Profile must advertise stopped workspace archives")
         self.workspace = profile["workspace"]
+        self.check(self.workspace == "/home/agent/workspace",
+                   "Fixture image uses /home/agent/workspace; build it with WORKSPACE matching the profile")
         self.check(not self.k("get", "cellboxes")["items"], "Full suite requires an isolated server without existing sandboxes")
         self.passed("isolated unified server and required capabilities")
 
         for method, path in [("GET", "/v1/images"), ("POST", "/v1/images:import"), ("POST", "/v1/routes"),
                              ("POST", "/v1/boxes/unused:upgrade"), ("POST", "/v1/boxes/unused:rebuild"),
                              ("POST", "/v1/boxes/unused:ensure-running"), ("POST", "/v1/boxes/unused:reconcile"),
-                             ("POST", "/v1/boxes/unused/leases")]:
+                             ("POST", "/v1/boxes/unused/leases"), ("POST", "/v1/templates"),
+                             ("GET", "/v1/template-revisions/removed")]:
             self.request(method, path, {} if method == "POST" else None, status=404)
         self.passed("removed public APIs return 404")
 
-        self.template = self.request("POST", "/v1/templates", {"name": self.run_id, "description": "full acceptance test", "defaultWarmSlots": 1}, status=201)
-        first = self.build("tool-v1")
-        self.check(first["version"] == "1.01-r1", "Unexpected first revision version")
-        self.stable(first["id"])
-        self.warm(first["id"])
-        source, create_op = self.create(template=self.template["id"], headers={"Idempotency-Key": "ignored-create"})
+        source, create_op = self.create(image=self.args.source_image, headers={"Idempotency-Key": "ignored-create"})
         source_id = source["id"]
-        self.check(source["revisionId"] == first["id"], "Stable was not resolved")
-        duplicate, duplicate_op = self.create(template=self.template["id"], headers={"Idempotency-Key": "ignored-create"})
+        self.check(source["image"] == self.args.source_image, "Created Box did not pin the source digest")
+        self.check(source.get("imageId"), "Created Box did not report its actual running image identity")
+        duplicate, duplicate_op = self.create(image=self.args.source_image, headers={"Idempotency-Key": "ignored-create"})
         self.check(source_id != duplicate["id"] and create_op["id"] != duplicate_op["id"], "Create was deduplicated")
         self.action(duplicate["id"], "destroy")
         self.boxes.remove(duplicate["id"])
-        self.passed("template build, immutable revision, stable resolution and independent repeated create")
+        self.passed("direct image creation pins digest and repeated requests create independent Boxes")
 
         state = self.ready(source_id)
         self.check(state["memory_bytes"] == 32 << 20, "Counter did not allocate expected memory")
@@ -316,12 +291,11 @@ class Suite:
         self.check(any(e["name"] == "proof.json" for e in entries), "Workspace listing omitted proof")
         self.check(self.request("GET", f"/v1/boxes/{source_id}/files?path=proof.json", status=206, headers={"Range": "bytes=0-9"}, raw=True) == proof[:10], "Range mismatch")
         tool, exec_op = self.execute(source_id, "/usr/local/bin/cellbox-e2e-tool")
-        self.check(tool["result"]["stdout"] == "tool-v1\n", "buildCommand custom tool missing")
+        self.check(tool["result"]["stdout"] == "tool-v1\n", "Image tool missing")
         for _ in range(2):
             self.execute(source_id, "printf 'once\\n' >> repeated-exec.txt", headers={"Idempotency-Key": "ignored-exec"})
         self.check(self.file(source_id, "repeated-exec.txt") == b"once\nonce\n", "Exec was deduplicated")
-        for path in ["/v1/templates/" + self.template["id"], "/v1/template-revisions/" + first["id"],
-                     "/v1/boxes/" + source_id, "/v1/operations/" + exec_op["id"], "/v1/execs/" + tool["id"]]:
+        for path in ["/v1/boxes/" + source_id, "/v1/operations/" + exec_op["id"], "/v1/execs/" + tool["id"]]:
             self.request("GET", path, status=404, client=self.other)
         self.request("GET", f"/v1/boxes/{source_id}/files?path=..%2Fetc%2Fpasswd", status=400)
         self.request("POST", f"/v1/boxes/{source_id}/archives", status=409, code="CONFLICT")
@@ -333,8 +307,7 @@ class Suite:
         self.action(source_id, "suspend", generation_before)
         self.check(self.box(source_id)["phase"] == "suspended", "Suspend did not settle")
         self.request("GET", f"/v1/boxes/{source_id}/files?path=proof.json", status=409, code="CONFLICT")
-        self.warm(first["id"])
-        warm_candidates = self.k("get", "pods", "-l", "cellbox.jingyugao.github.io/warm-pool=true")
+        warm_candidates = {"items": self.warm_candidates(runtime_before["cr"]["spec"]["container"]["image"])}
         self.save("warm-candidates-before-resume", warm_candidates)
         warm_uids = {p["metadata"]["uid"] for p in warm_candidates["items"] if not p["metadata"].get("ownerReferences")}
         started = time.monotonic()
@@ -351,18 +324,13 @@ class Suite:
         self.request("POST", f"/v1/boxes/{source_id}/execs", {"argv": ["/bin/true"], "expectedGeneration": generation_before}, status=409, code="STALE_GENERATION")
         self.passed("warm Pod was actually adopted; PID, process memory and service identity preserved")
 
-        self.patch_revision(first["id"], warmSlots=0)
-        self.warm(first["id"], ready=False)
         self.action(source_id, "suspend")
         started = time.monotonic()
         self.action(source_id, "resume")
-        self.report["timings"]["coldResumeSeconds"] = round(time.monotonic() - started, 4)
+        self.report["timings"]["secondResumeSeconds"] = round(time.monotonic() - started, 4)
         self.same_state(state, self.ready(source_id))
-        cold_runtime = self.runtime(source_id)
-        self.save("runtime-after-cold-resume", cold_runtime)
-        self.check(cold_runtime["pod"]["metadata"].get("labels", {}).get("cellbox.jingyugao.github.io/warm-pool") != "true", "Cold resume unexpectedly used a warm Pod")
-        self.patch_revision(first["id"], warmSlots=1)
-        self.passed("warm demand withdrawal and ordinary checkpoint resume")
+        self.save("runtime-after-second-resume", self.runtime(source_id))
+        self.passed("repeated checkpoint resume preserves process and memory")
 
         if self.args.restart_server:
             before_restart = self.runtime(source_id)
@@ -372,69 +340,32 @@ class Suite:
             exec_deadline = time.monotonic() + 47
             op = self.submit(f"/v1/boxes/{source_id}/execs", {"argv": ["/bin/sh", "-ec", "printf 'once\\n' >> restart-proof.txt; sleep 30"], "expectedGeneration": self.box(source_id)["generation"], "timeoutMs": 45000})
             self.eventually("long command side effect", lambda: self.file(source_id, "restart-proof.txt"), lambda x: x == b"once\n")
-            pending_build = self.submit(f"/v1/templates/{self.template['id']}/revisions", {
-                "userVersion": "interrupted", "profileId": self.args.profile_id,
-                "baseImage": self.args.source_image, "buildCommand": "printf 'E2E_BUILD_STARTED\\n'; sleep 120", "warmSlots": 0,
-            })
-            self.eventually("build worker started", lambda: self.request("GET", "/v1/operations/" + pending_build["id"]),
-                            lambda x: x["status"] == "running" and x.get("stage") == "building")
             self.restart_server()
             interrupted = self.wait(self.request("GET", "/v1/operations/" + op["id"]), expected="failed")
             self.check(interrupted.get("error", {}).get("code") == "UNKNOWN_OUTCOME", "Interrupted command must have unknown outcome")
             execution = self.request("GET", "/v1/execs/" + op["result"]["execId"])
             self.check(execution["state"] == "unknown", "Interrupted exec must not appear exited")
-            interrupted_build = self.wait(self.request("GET", "/v1/operations/" + pending_build["id"]), expected="failed")
-            self.check(interrupted_build.get("error", {}).get("code") == "UNKNOWN_OUTCOME", "Interrupted build must have unknown outcome")
-            self.check(len(self.request("GET", f"/v1/templates/{self.template['id']}/revisions")) == 1, "Interrupted build published or replayed a revision")
             self.check(self.file(source_id, "restart-proof.txt") == b"once\n", "Command replayed during restart")
             while time.monotonic() < exec_deadline:
                 self.check(self.file(source_id, "restart-proof.txt") == b"once\n", "Command replayed after restart")
                 time.sleep(min(0.5, max(0, exec_deadline - time.monotonic())))
             self.same_state(state, self.ready(source_id))
             self.check(self.runtime(source_id)["pod"]["metadata"]["uid"] == before_restart["pod"]["metadata"]["uid"], "API restart replaced sandbox Pod")
-            persisted = self.request("GET", "/v1/templates/" + self.template["id"])
-            self.check(persisted["stableRevisionId"] == first["id"], "Stable pointer lost across restart")
-            self.check(self.request("GET", "/v1/template-revisions/" + first["id"])["image"] == first["image"], "Revision lost across restart")
-            self.warm(first["id"])
-            self.passed("server restart preserves SQLite and sandbox; interrupted exec/build have UNKNOWN_OUTCOME without replay")
+            persisted = self.box(source_id)
+            self.check(persisted["image"] == self.args.source_image, "Pinned image lost across restart")
+            self.passed("server restart preserves SQLite and sandbox; interrupted exec has UNKNOWN_OUTCOME without replay")
         else:
             self.report["skipped"].append("server restart / UNKNOWN_OUTCOME")
 
-        second = self.build("tool-v2")
-        self.check(second["version"] == "1.01-r2" and second["image"] != first["image"], "Tool update did not produce a new immutable revision")
-        self.check(second["resolvedBaseImage"] == first["resolvedBaseImage"], "Source image changed during test")
-        self.stable(second["id"])
-        current, _ = self.create(template=self.template["id"])
+        current, _ = self.create(image=self.args.updated_image)
         current_id = current["id"]
-        self.check(current["revisionId"] == second["id"] and self.box(source_id)["revisionId"] == first["id"], "Stable switch changed an existing sandbox")
-        self.check(self.execute(current_id, "/usr/local/bin/cellbox-e2e-tool")[0]["result"]["stdout"] == "tool-v2\n", "New revision tool mismatch")
-        self.check(self.execute(source_id, "/usr/local/bin/cellbox-e2e-tool")[0]["result"]["stdout"] == "tool-v1\n", "Old revision tool changed")
-        first_pool, second_pool = self.warm(first["id"]), self.warm(second["id"])
-        self.check(first_pool["pool"]["poolId"] != second_pool["pool"]["poolId"], "Different images shared a pool")
-        usage = self.request("GET", f"/v1/templates/{self.template['id']}/runtime")
-        self.save("template-runtime", usage)
-        for revision in (first, second):
-            observed = next(v for v in usage["revisions"] if v["revisionId"] == revision["id"])
-            self.check(not observed["stale"] and observed["sandboxCount"] >= 1, "Runtime usage missing an active revision")
-        pinned, _ = self.create(revision=first["id"])
-        self.check(pinned["revisionId"] == first["id"], "Explicit revision did not override stable selection")
-        self.action(pinned["id"], "destroy")
-        self.boxes.remove(pinned["id"])
+        self.check(current["image"] == self.args.updated_image and self.box(source_id)["image"] == self.args.source_image,
+                   "Creating from a second image changed the existing Box")
+        self.check(self.execute(current_id, "/usr/local/bin/cellbox-e2e-tool")[0]["result"]["stdout"] == "tool-v2\n", "Updated image tool mismatch")
+        self.check(self.execute(source_id, "/usr/local/bin/cellbox-e2e-tool")[0]["result"]["stdout"] == "tool-v1\n", "Original image tool changed")
         self.action(current_id, "destroy")
         self.boxes.remove(current_id)
-        self.passed("tool update creates 1.01-r2; stable switch, pinning, pool isolation and live usage")
-
-        cancelled_build = self.submit(f"/v1/templates/{self.template['id']}/revisions", {
-            "userVersion": "cancelled", "profileId": self.args.profile_id,
-            "baseImage": self.args.source_image, "buildCommand": "sleep 120", "warmSlots": 0,
-        })
-        self.eventually("cancellable build started", lambda: self.request("GET", "/v1/operations/" + cancelled_build["id"]),
-                        lambda x: x["status"] == "running")
-        self.wait(self.request("POST", "/v1/operations/" + cancelled_build["id"] + ":cancel"), expected="cancelled")
-        self.check(len(self.request("GET", f"/v1/templates/{self.template['id']}/revisions")) == 2, "Cancelled build published a revision")
-        listed = self.request("GET", "/v1/operations?" + urllib.parse.urlencode({"templateId": self.template["id"]}))
-        self.check(any(x["id"] == cancelled_build["id"] for x in listed), "Build operation listing omitted cancelled build")
-        self.passed("build cancellation and operation listing do not publish a revision")
+        self.passed("distinct image digests produce independent Boxes")
 
         self.action(source_id, "suspend")
         archive_op = self.wait(self.submit(f"/v1/boxes/{source_id}/archives"))
@@ -449,12 +380,22 @@ class Suite:
             proof_member = next(m for m in tar.getmembers() if m.name.rstrip("/") == "proof.json")
             self.check(tar.extractfile(proof_member).read() == proof, "Archive did not contain workspace proof")
         self.request("GET", "/v1/archives/" + archive_id, status=404, client=self.other)
-        self.request("POST", "/v1/boxes:restore", {"revisionId": second["id"], "archiveId": archive_id, "ownerKey": self.run_id}, status=409, code="ARCHIVE_INCOMPATIBLE")
-        self.request("POST", "/v1/boxes:restore", {"revisionId": first["id"], "archiveId": archive_id, "ownerKey": self.run_id, "boxId": source_id}, status=400)
+        self.request("POST", "/v1/boxes:restore", {"image": self.args.updated_image, "profileId": self.args.profile_id, "archiveId": archive_id, "ownerKey": self.run_id}, status=409, code="ARCHIVE_INCOMPATIBLE")
+        self.request("POST", "/v1/boxes:restore", {"archiveId": archive_id, "ownerKey": self.run_id, "boxId": source_id}, status=400)
         self.action(source_id, "destroy")
         self.boxes.remove(source_id)
-        restored, _ = self.create(revision=first["id"], archive=archive_id)
+        source_mounts = [{"volumeId": m["volumeId"], "mountPath": m["mountPath"]}
+                         for m in source.get("mounts", [])]
+        if not source_mounts and source.get("homeVolumeId"):
+            source_mounts = [{"volumeId": source["homeVolumeId"], "mountPath": "/home/agent"}]
+        self.check(source_mounts, "Source Box did not report its persistent volume")
+        reattached, _ = self.create(image=source["image"], mounts=source_mounts)
+        self.check(self.file(reattached["id"], "proof.json") == proof, "Reattached volume lost workspace proof")
+        self.action(reattached["id"], "destroy")
+        self.boxes.remove(reattached["id"])
+        restored, _ = self.create(archive=archive_id)
         self.check(restored["id"] != source_id and restored["phase"] == "staged", "Restore must create a new staged sandbox")
+        self.check(restored["image"] == source["image"], "Default restore did not preserve the source digest")
         self.check(self.file(restored["id"], "proof.json") == proof and self.file(restored["id"], "marker") == state["instance"].encode(), "Staged restore ran workload or lost files")
         self.action(restored["id"], "activate")
         restored_state = self.ready(restored["id"])
@@ -462,7 +403,7 @@ class Suite:
         self.check(self.file(restored["id"], "proof.json") == proof, "Activation lost workspace files")
         self.action(restored["id"], "destroy")
         self.boxes.remove(restored["id"])
-        migrated, _ = self.create(revision=second["id"], archive=archive_id, accept_image_change=True)
+        migrated, _ = self.create(image=self.args.updated_image, archive=archive_id, accept_image_change=True)
         self.check(migrated["phase"] == "staged" and self.file(migrated["id"], "proof.json") == proof, "Explicit cross-image restore failed")
         self.check(self.execute(migrated["id"], "/usr/local/bin/cellbox-e2e-tool")[0]["result"]["stdout"] == "tool-v2\n", "Cross-image restore did not use new tools")
         self.action(migrated["id"], "activate")
@@ -470,18 +411,6 @@ class Suite:
         self.action(migrated["id"], "destroy")
         self.boxes.remove(migrated["id"])
         self.passed("S3 archive bytes verified; new staged restore, activation and explicit tool-version migration")
-
-        if self.args.sdk:
-            root = Path(__file__).resolve().parents[2]
-            environment = {**os.environ, "CELLBOX_API_URL": self.base, "CELLBOX_CLIENT_ID": self.client, "CELLBOX_REVISION_ID": second["id"]}
-            environment.pop("CELLBOX_TEMPLATE_ID", None)
-            result = subprocess.run(["go", "run", "./examples/lifecycle"], cwd=root / "sdk/go", env=environment, capture_output=True, text=True, timeout=360)
-            (self.evidence / "sdk-lifecycle.log").write_text(result.stdout + result.stderr)
-            self.check(result.returncode == 0 and "command ran after lifecycle transition" in result.stdout, "SDK lifecycle failed: " + result.stdout + result.stderr)
-            self.check(not self.request("GET", "/v1/boxes"), "SDK failed to destroy its sandbox")
-            self.passed("Go SDK create/files/suspend/resume/refreshed handle/exec/destroy")
-        else:
-            self.report["skipped"].append("Go SDK lifecycle")
 
     def cleanup(self):
         errors = []
@@ -500,6 +429,11 @@ class Suite:
         for box_id in list(reversed(self.boxes)):
             try:
                 box = self.box(box_id)
+                if box.get("homeVolumeId"):
+                    self.volumes.add(box["homeVolumeId"])
+                for mount in box.get("mounts", []):
+                    if mount.get("volumeId"):
+                        self.volumes.add(mount["volumeId"])
                 if box["phase"] != "deleted":
                     if box.get("operationId"):
                         self.wait(self.request("GET", "/v1/operations/" + box["operationId"]), expected=None)
@@ -513,25 +447,20 @@ class Suite:
                 self.archives.remove(archive_id)
             except Exception as error:
                 errors.append(f"delete archive {archive_id}: {error}")
-        if self.template:
+        for volume_id in sorted(self.volumes):
             try:
-                self.stable("")
-                for revision in self.revisions:
-                    self.patch_revision(revision, warmSlots=0, status="retired")
-                self.report["preservedMetadata"] = {"templateId": self.template["id"], "revisionIds": list(self.revisions), "reason": "Built revisions have no delete API; retired with zero warm demand. Registry images are retained."}
+                volume = self.request("GET", "/v1/volumes/" + volume_id)
+                if volume["phase"] != "deleted":
+                    self.wait(self.request("DELETE", "/v1/volumes/" + volume_id, status=202))
             except Exception as error:
-                errors.append("retire revisions: " + str(error))
+                errors.append(f"delete volume {volume_id}: {error}")
         try:
             remaining = self.request("GET", "/v1/boxes")
             self.check(not remaining, "Run still owns live sandboxes: " + str(remaining))
             self.check(not self.request("GET", "/v1/archives"), "Run still owns archives")
-            if self.revisions:
-                self.warm(self.revisions[0], ready=False)
-            self.eventually("idle warm Pods removed", lambda: self.k("get", "pods", "-l", "cellbox.jingyugao.github.io/warm-pool=true")["items"],
-                            lambda rows: not [p for p in rows if not p["metadata"].get("ownerReferences")], 60)
             for resource in ("cellboxes", "pods", "services"):
                 self.save("final-" + resource, self.k("get", resource))
-            self.passed("cleanup: no live sandbox/archive or warm demand; built metadata explicitly retained")
+            self.passed("cleanup: no live sandbox or archive")
         except Exception as error:
             errors.append(str(error))
         try:
@@ -551,14 +480,16 @@ def main():
     parser.add_argument("--deployment", default="cellbox-server")
     parser.add_argument("--profile-id", required=True)
     parser.add_argument("--source-image", required=True, help="Immutable test/e2e/Dockerfile image including /server and /bin/sh")
+    parser.add_argument("--updated-image", required=True, help="Second immutable fixture image, built with TOOL_VERSION=tool-v2")
     parser.add_argument("--evidence-dir", default="")
     parser.add_argument("--restart-server", action="store_true", help="Restart only this dedicated server to verify durable state and no replay")
-    parser.add_argument("--sdk", action="store_true", help="Also run the Go SDK lifecycle example against the built revision")
     args = parser.parse_args()
     if args.namespace in ("cell-box", "co-cell", "default", "kube-system"):
         parser.error("Use a dedicated namespace, not cell-box/co-cell")
     if "@sha256:" not in args.source_image:
         parser.error("--source-image must use repository@sha256:digest")
+    if "@sha256:" not in args.updated_image or args.updated_image == args.source_image:
+        parser.error("--updated-image must use a distinct repository@sha256:digest")
     suite = Suite(args)
     error = None
     try:

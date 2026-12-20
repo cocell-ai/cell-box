@@ -12,7 +12,6 @@ import (
 	api "github.com/cocell-ai/cell-box/api/v1alpha1"
 	"github.com/cocell-ai/cell-box/internal/boxprovider"
 	"github.com/cocell-ai/cell-box/internal/runtimecontrol"
-	"github.com/cocell-ai/cell-box/internal/warmtemplates"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -176,9 +175,6 @@ func testWarmResumeImmediate(t *testing.T) {
 	runtimeBackend := &localResumeWarmRuntime{fakeRuntime: &fakeRuntime{}, deadline: time.Now().Add(time.Minute)}
 	r := &Reconciler{Client: local, Runtime: runtimeBackend, NodeName: "node"}
 	r.WarmPool = &WarmPool{Reconciler: r, Namespace: w.Namespace, Size: 1,
-		ReadDesired: func(context.Context) ([]warmtemplates.Template, string, error) {
-			return []warmtemplates.Template{{ID: "template-local", Slots: 1, Spec: w.Spec}}, "template-hash", nil
-		},
 		cachedPods: []core.Pod{*warm.DeepCopy()},
 	}
 	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
@@ -299,9 +295,6 @@ func testWarmResumeRestartWhileRestoring(t *testing.T) {
 	firstRuntime := &localResumeWarmRuntime{fakeRuntime: &fakeRuntime{}, deadline: time.Now().Add(time.Minute), waitNil: 1}
 	firstReconciler := &Reconciler{Client: firstClient, Runtime: firstRuntime, NodeName: "node"}
 	firstReconciler.WarmPool = &WarmPool{Reconciler: firstReconciler, Namespace: w.Namespace, Size: 1,
-		ReadDesired: func(context.Context) ([]warmtemplates.Template, string, error) {
-			return []warmtemplates.Template{{ID: "template-restart", Slots: 1, Spec: w.Spec}}, "template-hash", nil
-		},
 		cachedPods: []core.Pod{*warm.DeepCopy()},
 	}
 	if _, err := firstReconciler.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
@@ -334,9 +327,6 @@ func testWarmResumeRestartWhileRestoring(t *testing.T) {
 	secondRuntime := &localResumeWarmRuntime{fakeRuntime: &fakeRuntime{}, deadline: time.Now().Add(time.Minute)}
 	secondReconciler := &Reconciler{Client: secondClient, Runtime: secondRuntime, NodeName: "node"}
 	secondReconciler.WarmPool = &WarmPool{Reconciler: secondReconciler, Namespace: w.Namespace, Size: 1,
-		ReadDesired: func(context.Context) ([]warmtemplates.Template, string, error) {
-			return []warmtemplates.Template{{ID: "template-restart", Slots: 1, Spec: w.Spec}}, "template-hash", nil
-		},
 		cachedPods: nil,
 	}
 	if _, err := secondReconciler.Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {

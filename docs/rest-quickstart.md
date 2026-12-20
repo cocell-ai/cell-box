@@ -1,6 +1,6 @@
 # REST quickstart
 
-This guide creates a template, builds a revision, makes it the stable revision, creates a Box and runs a command in it. It also shows how to query warm pool status. For the Go client, see the [SDK guide](go-sdk.md). For complete request and response schemas, see [`api/openapi.yaml`](../api/openapi.yaml). Terms are defined in [concepts](concepts.md).
+This guide creates a template, builds a revision, makes it the stable revision, creates a Box and runs a command in it. It also shows how to query warm pool status. For complete request and response schemas, see [`api/openapi.yaml`](../api/openapi.yaml). Terms are defined in [concepts](concepts.md).
 
 ## Connect to the service
 
@@ -43,7 +43,6 @@ curl --fail-with-body -sS -X POST "$CELLBOX_API_URL/v1/templates/$TEMPLATE_ID/re
   "userVersion": "1.01",
   "baseImage": "docker.io/library/ubuntu:24.04",
   "profileId": "$CELLBOX_PROFILE_ID",
-  "buildCommand": "apt-get update && apt-get install -y git ca-certificates",
   "platform": "linux/amd64"
 }
 JSON
