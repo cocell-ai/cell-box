@@ -24,11 +24,12 @@ func sortInventory(boxes []Box) {
 }
 
 type boxListOptions struct {
-	ids    []string
-	image  string
-	phase  string
-	limit  int
-	offset int
+	ids      []string
+	image    string
+	ownerKey string
+	phase    string
+	limit    int
+	offset   int
 }
 
 func parseBoxListOptions(r *http.Request) (boxListOptions, error) {
@@ -36,16 +37,20 @@ func parseBoxListOptions(r *http.Request) (boxListOptions, error) {
 	var out boxListOptions
 	for key := range q {
 		switch key {
-		case "id", "image", "phase", "limit", "offset", "observation":
+		case "id", "image", "ownerKey", "phase", "limit", "offset", "observation":
 		default:
 			return out, apiError("INVALID_REQUEST", "Unknown box list filter "+key)
 		}
 	}
 	out.ids = q["id"]
-	for _, key := range []string{"image", "phase", "limit", "offset"} {
+	for _, key := range []string{"image", "ownerKey", "phase", "limit", "offset"} {
 		if len(q[key]) > 1 {
 			return out, apiError("INVALID_REQUEST", key+" may be supplied only once")
 		}
+	}
+	out.ownerKey = q.Get("ownerKey")
+	if _, ok := q["ownerKey"]; ok && (out.ownerKey == "" || len(out.ownerKey) > 256) {
+		return out, apiError("INVALID_REQUEST", "ownerKey must contain 1..256 bytes")
 	}
 	out.image = q.Get("image")
 	out.phase = q.Get("phase")
@@ -79,7 +84,8 @@ func parseBoxListOptions(r *http.Request) (boxListOptions, error) {
 func (o boxListOptions) apply(boxes []Box) []Box {
 	filtered := boxes[:0]
 	for _, box := range boxes {
-		if o.image != "" && box.Image != o.image || o.phase != "" && box.Phase != o.phase {
+		if o.image != "" && box.Image != o.image || o.phase != "" && box.Phase != o.phase ||
+			o.ownerKey != "" && (box.OwnerKey != o.ownerKey || box.Phase == "deleted") {
 			continue
 		}
 		filtered = append(filtered, box)
@@ -134,6 +140,16 @@ func (s *Service) listBoxes(w http.ResponseWriter, r *http.Request) {
 		wanted[id] = true
 	}
 	filtered := len(wanted) > 0
+	var pending []boxRecord
+	if options.ownerKey != "" && !filtered {
+		pending, err = listRecords[boxRecord](ctx, s.store.db, "boxes",
+			"AND client_id=? AND json_extract(record,'$.box.ownerKey')=? AND json_extract(record,'$.box.phase') IN ('creating', 'restoring')",
+			clientID(r), options.ownerKey)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+	}
 	boxes := []Box{}
 	for key, provider := range namespaces {
 		namespace := strings.SplitN(key, "/", 2)[1]
@@ -164,6 +180,17 @@ func (s *Service) listBoxes(w http.ResponseWriter, r *http.Request) {
 	if len(wanted) > 0 {
 		fail(w, apiError("NOT_FOUND", "Box not found"))
 		return
+	}
+	if len(pending) > 0 {
+		listed := make(map[string]bool, len(boxes))
+		for _, box := range boxes {
+			listed[box.ID] = true
+		}
+		for _, box := range pending {
+			if !listed[box.Box.ID] {
+				boxes = append(boxes, box.Box)
+			}
+		}
 	}
 	writeJSON(w, 200, options.apply(boxes))
 }

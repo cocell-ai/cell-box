@@ -118,7 +118,7 @@ api_url="http://$listen"
 client=$(jq -r '.clientId // "internal"' "$config")
 profile=$(jq -er '[.profiles[] | select(.provider=="local-runsc")][0].id' "$config")
 image=$(jq -er --arg profile "$profile" '.profiles[] | select(.id==$profile) | .image' "$config")
-revision=$(sha256sum "$script_dir/cellbox-server" | cut -c1-16)
+revision=$(sha256sum "$script_dir/SHA256SUMS" | cut -c1-16)
 release="$prefix/releases/$revision"
 install -d -m 0755 "$release"
 for binary in cellbox-server cellbox-container-agent; do
@@ -208,12 +208,14 @@ if ! $skip_smoke; then
   op=$(api '/v1/boxes' -X POST -d "$input" | jq -er '.id')
   wait_operation "$op" >/dev/null
   generation=$(api "/v1/boxes/$smoke_id" | jq -er '.generation')
-  input=$(jq -nc --arg token "$smoke_id" --argjson generation "$generation" '{argv:["/bin/sh","-c","id; test -r /etc/resolv.conf && printf %s \"$1\" >/tmp/cellbox-checkpoint-token && printf cellbox-gvisor-ok","smoke",$token],expectedGeneration:$generation}')
+  input=$(jq -nc --arg token "$smoke_id" --argjson generation "$generation" '{
+    argv:["/bin/sh","-c","set -e; sleep 600 </dev/null >/dev/null 2>&1 & pid=$!; printf %s \"$1\" >/tmp/cellbox-checkpoint-token; cat /proc/$pid/stat","smoke",$token],
+    expectedGeneration:$generation}')
   op=$(api "/v1/boxes/$smoke_id/execs" -X POST -d "$input" | jq -er '.id')
   result=$(wait_operation "$op")
   execution=$(api "/v1/execs/$(jq -er '.result.execId' <<< "$result")")
-  jq -e '.result.exitCode==0 and (.result.stdout | contains("cellbox-gvisor-ok"))' <<< "$execution" >/dev/null
-  printf '%s\n' "$execution" | jq -r '.result.stdout'
+  process=$(jq -er 'select(.result.exitCode==0) | .result.stdout | split(" ") | select(.[1]=="(sleep)") | .[0]' <<< "$execution")
+  start=$(jq -er '.result.stdout | split(" ") | .[21]' <<< "$execution")
   input=$(jq -nc --argjson generation "$generation" '{expectedGeneration:$generation}')
   op=$(api "/v1/boxes/$smoke_id:suspend" -X POST -d "$input" | jq -er '.id')
   wait_operation "$op" >/dev/null
@@ -222,13 +224,15 @@ if ! $skip_smoke; then
   wait_operation "$op" >/dev/null
   generation=$(api "/v1/boxes/$smoke_id" | jq -er '.generation')
   ((generation >= 2)) || die 'Resume did not advance the sandbox generation'
-  input=$(jq -nc --argjson generation "$generation" '{argv:["/bin/cat","/tmp/cellbox-checkpoint-token"],expectedGeneration:$generation}')
+  input=$(jq -nc --arg process "$process" --argjson generation "$generation" '{
+    argv:["/bin/sh","-c","set -e; cat /tmp/cellbox-checkpoint-token; printf \"\\n\"; cut -d \" \" -f 22 \"/proc/$1/stat\"","smoke",$process],
+    expectedGeneration:$generation}')
   op=$(api "/v1/boxes/$smoke_id/execs" -X POST -d "$input" | jq -er '.id')
   result=$(wait_operation "$op")
   execution=$(api "/v1/execs/$(jq -er '.result.execId' <<< "$result")")
-  jq -e --arg token "$smoke_id" '.result.exitCode==0 and .result.stdout==$token' <<< "$execution" >/dev/null
+  jq -e --arg token "$smoke_id" --arg start "$start" '.result.exitCode==0 and (.result.stdout | split("\n") | .[0:2]==[$token,$start])' <<< "$execution" >/dev/null
   api '/v1/checkpoints' | jq -e --arg id "$smoke_id" 'all(.[]; .id!=$id)' >/dev/null
-  printf 'Checkpoint/resume: restored tmpfs token, generation %s\n' "$generation"
+  printf 'Checkpoint/resume: restored the process and tmpfs token, generation %s\n' "$generation"
   cleanup_smoke
   trap - EXIT
 fi

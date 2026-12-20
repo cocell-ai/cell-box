@@ -51,6 +51,12 @@ func (w *mcpWriter) Write(p []byte) (int, error) {
 }
 func (w *mcpWriter) Flush() {}
 
+type mcpList struct {
+	OwnerKey string `json:"ownerKey,omitempty" jsonschema:"Exact owner key filter"`
+	Limit    int    `json:"limit,omitempty" jsonschema:"Maximum number of boxes, up to 500"`
+	Offset   int    `json:"offset,omitempty" jsonschema:"Number of matching boxes to skip"`
+}
+
 type mcpBoxID struct {
 	BoxID string `json:"boxId" jsonschema:"Cellbox Box ID"`
 }
@@ -79,6 +85,10 @@ type mcpFile struct {
 	BoxID string `json:"boxId"`
 	Path  string `json:"path" jsonschema:"Workspace-relative file path"`
 }
+type mcpWriteFile struct {
+	mcpFile
+	Content string `json:"content" jsonschema:"UTF-8 text to write"`
+}
 type mcpService struct {
 	BoxID string `json:"boxId"`
 	Port  int    `json:"port"`
@@ -104,7 +114,11 @@ func (b mcpBridge) call(ctx context.Context, req *mcp.CallToolRequest, method, t
 	defer cancel()
 	var payload []byte
 	var err error
-	if body != nil {
+	contentType := "application/json"
+	if raw, ok := body.([]byte); ok {
+		payload = raw
+		contentType = "application/octet-stream"
+	} else if body != nil {
 		payload, err = json.Marshal(body)
 		if err != nil {
 			return nil, mcpResponse{}, err
@@ -115,7 +129,7 @@ func (b mcpBridge) call(ctx context.Context, req *mcp.CallToolRequest, method, t
 		return nil, mcpResponse{}, err
 	}
 	if body != nil {
-		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Content-Type", contentType)
 	}
 	r.Header.Set("X-Cellbox-Client-ID", client)
 	w := &mcpWriter{header: make(http.Header)}
@@ -128,7 +142,11 @@ func (b mcpBridge) call(ctx context.Context, req *mcp.CallToolRequest, method, t
 		content, encoding = base64.StdEncoding.EncodeToString(w.body.Bytes()), "base64"
 	}
 	result := mcpResponse{Status: w.status, ContentType: w.header.Get("Content-Type"), Encoding: encoding, Body: content}
-	return &mcp.CallToolResult{IsError: w.status < 200 || w.status >= 300}, result, nil
+	toolResult := &mcp.CallToolResult{IsError: w.status < 200 || w.status >= 300}
+	if toolResult.IsError {
+		toolResult.Content = []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("HTTP %d: %s", w.status, content)}}
+	}
+	return toolResult, result, nil
 }
 
 // A reverse proxy aborts the HTTP handler after a streaming write fails. Catch
@@ -160,8 +178,18 @@ func idTarget(prefix, id string) (string, error) {
 func (s *Service) newMCPHandler(mux http.Handler) http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: "cellbox", Version: "1"}, nil)
 	bridge := mcpBridge{api: s.scopeClient(mux)}
-	mcp.AddTool(server, &mcp.Tool{Name: "list_boxes", Description: "List boxes in the current client partition."}, func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, mcpResponse, error) {
-		return bridge.call(ctx, req, http.MethodGet, "/v1/boxes", nil)
+	mcp.AddTool(server, &mcp.Tool{Name: "list_boxes", Description: "List boxes in the current client partition."}, func(ctx context.Context, req *mcp.CallToolRequest, in mcpList) (*mcp.CallToolResult, mcpResponse, error) {
+		query := url.Values{}
+		if in.OwnerKey != "" {
+			query.Set("ownerKey", in.OwnerKey)
+		}
+		if in.Limit != 0 {
+			query.Set("limit", strconv.Itoa(in.Limit))
+		}
+		if in.Offset != 0 {
+			query.Set("offset", strconv.Itoa(in.Offset))
+		}
+		return bridge.call(ctx, req, http.MethodGet, "/v1/boxes?"+query.Encode(), nil)
 	})
 	mcp.AddTool(server, &mcp.Tool{Name: "get_box", Description: "Get Box state and its current generation."}, func(ctx context.Context, req *mcp.CallToolRequest, in mcpBoxID) (*mcp.CallToolResult, mcpResponse, error) {
 		target, err := boxTarget(in.BoxID)
@@ -211,6 +239,13 @@ func (s *Service) newMCPHandler(mux http.Handler) http.Handler {
 		}
 		return bridge.call(ctx, req, http.MethodGet, target+"/files?"+url.Values{"path": {in.Path}}.Encode(), nil)
 	})
+	mcp.AddTool(server, &mcp.Tool{Name: "write_file", Description: "Write UTF-8 text to a workspace file."}, func(ctx context.Context, req *mcp.CallToolRequest, in mcpWriteFile) (*mcp.CallToolResult, mcpResponse, error) {
+		target, err := boxTarget(in.BoxID)
+		if err != nil {
+			return nil, mcpResponse{}, err
+		}
+		return bridge.call(ctx, req, http.MethodPut, target+"/files?"+url.Values{"path": {in.Path}}.Encode(), []byte(in.Content))
+	})
 	mcp.AddTool(server, &mcp.Tool{Name: "get_service", Description: "Issue an HTTP GET to a Box service port, with a 1 MiB response limit."}, func(ctx context.Context, req *mcp.CallToolRequest, in mcpService) (*mcp.CallToolResult, mcpResponse, error) {
 		target, err := boxTarget(in.BoxID)
 		if err != nil {
@@ -239,6 +274,9 @@ func (s *Service) newMCPHandler(mux http.Handler) http.Handler {
 		}
 		return bridge.call(ctx, req, http.MethodPost, target+":destroy", payload)
 	})
+	s.registerOpenSandboxLifecycleTools(server)
+	s.registerOpenSandboxCommandTools(server)
+	s.registerOpenSandboxFileTools(server)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	protected := http.NewCrossOriginProtection().Handler(handler)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

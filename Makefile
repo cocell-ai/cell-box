@@ -8,7 +8,7 @@ LOCAL_ARCH ?= $(shell go env GOARCH)
 # Go package roots. Listed explicitly so scratch directories such as tmp/ are never built or tested.
 PKGS := ./api/... ./cmd/... ./internal/... ./test/...
 SRC_DIRS := api cmd internal test
-LOCAL_PACKAGE := dist/cellbox-local-runsc-linux-$(LOCAL_ARCH).tar.gz
+LOCAL_PACKAGE ?= dist/cellbox-local-runsc-linux-$(LOCAL_ARCH).tar.gz
 
 .PHONY: build check test vet fmt package local-package
 
@@ -90,6 +90,7 @@ local-package:
 	chmod 0755 "$$bundle/install-local-runsc.sh" "$$bundle/cellbox-server" "$$bundle/cellbox-container-agent"
 	(cd "$$bundle" && sha256sum cellbox-server cellbox-container-agent install-local-runsc.sh local-runsc.sample.json > SHA256SUMS)
 	epoch=$${SOURCE_DATE_EPOCH:-$$(git log -1 --format=%ct)}
-	mkdir -p dist
+	mkdir -p "$$(dirname -- "$(LOCAL_PACKAGE)")"
 	tar --sort=name --mtime="@$$epoch" --owner=0 --group=0 --numeric-owner -C "$$staging" -cf - cellbox-local-runsc | gzip -n > "$(LOCAL_PACKAGE)"
+	(cd "$$(dirname -- "$(LOCAL_PACKAGE)")" && sha256sum "$$(basename -- "$(LOCAL_PACKAGE)")" > "$$(basename -- "$(LOCAL_PACKAGE)").sha256")
 	printf 'Package: %s\n' "$(LOCAL_PACKAGE)"

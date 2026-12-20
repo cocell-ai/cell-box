@@ -6,7 +6,7 @@ Run Cellbox on one Linux machine with the `local-runsc` provider: a single `cell
 
 The same REST API as the Kubernetes deployment, backed by local gVisor sandboxes:
 
-- create Boxes from templates and revisions, run commands, read and write files, proxy HTTP to ports in a Box;
+- create Boxes directly from OCI images, run commands, read and write files, proxy HTTP to ports in a Box;
 - suspend a Box to a checkpoint on this machine and resume it with process memory intact;
 - persistent HOME volumes.
 
@@ -24,19 +24,15 @@ The sandbox network uses addresses from `10.231.0.0/16`. Avoid a host network th
 
 ## Install
 
-From a source checkout, the installer builds a bundle, copies it to the target host over SSH and installs it there:
+Download `cellbox-local-runsc-linux-amd64.tar.gz` and its `.sha256` file from the same [Cellbox release](https://github.com/cocell-ai/cell-box/releases/latest). On the Linux host, verify and unpack the archive, then run the installer:
 
 ```sh
-bash scripts/install-local-runsc.sh --ssh my-host
+sha256sum --check cellbox-local-runsc-linux-amd64.tar.gz.sha256
+tar -xzf cellbox-local-runsc-linux-amd64.tar.gz
+sudo bash cellbox-local-runsc/install-local-runsc.sh
 ```
 
-To install on the machine you are logged in to, build the bundle, unpack it, and run the installer as root:
-
-```sh
-make local-package
-tar -xzf dist/cellbox-local-runsc-linux-amd64.tar.gz -C /tmp
-sudo bash /tmp/cellbox-local-runsc/install-local-runsc.sh
-```
+For development, `make local-package` builds the same bundle under `dist/`. From a source checkout, `bash scripts/install-local-runsc.sh --ssh my-host` builds and installs it over SSH.
 
 Options:
 
@@ -56,22 +52,18 @@ The default image in the sample configuration is a public Alpine image from Dock
 3. Creates `/etc/cellbox-local/config.json` (mode `0600`) from [`config/local-runsc.sample.json`](../config/local-runsc.sample.json). An existing file is kept.
 4. Installs the binaries into `/opt/cellbox-local/releases/<hash>/` and points `/opt/cellbox-local/current` at them. Data lives in `/var/lib/cellbox-local`.
 5. Enables IPv4 forwarding (`/etc/sysctl.d/90-cellbox-local.conf`) and writes and starts `cellbox-local.service`.
-6. Runs a smoke test unless skipped: it builds the first revision if needed, creates a Box, runs a command, suspends and resumes it, checks that state survived, and cleans up.
+6. Runs a smoke test unless skipped: it creates a Box directly from the configured image, runs a command, suspends and resumes it, checks that state survived, and cleans up.
 
 The API listens on `127.0.0.1` only, and the installer requires a loopback address.
 
 A successful run ends like this:
 
 ```text
-uid=11000(cellbox-agent) gid=11000(cellbox-agent)
-cellbox-gvisor-ok
-Checkpoint/resume: restored tmpfs token, generation 2
+Checkpoint/resume: restored the process and tmpfs token, generation 2
 
 Installed: cellbox-local.service
 API: http://127.0.0.1:8090
 ```
-
-The `--ssh` form of this flow was run, as an upgrade of an existing installation, on a 2-core, 1.6 GB Ubuntu 24.04 host that was also running other services, without KVM. The form that installs on the local machine runs the same script on the unpacked bundle but was not run separately.
 
 ## Use it
 
@@ -82,13 +74,7 @@ ssh -N -L 8090:127.0.0.1:8090 my-host
 export CELLBOX_API_URL=http://127.0.0.1:8090
 ```
 
-Requests use the client namespace from the configuration (`clientId`, `local` in the sample). Send it as `X-Cellbox-Client-ID: local`. Then follow the [REST quick start](rest-quickstart.md): create a template, build a revision with `profileId` set to `local-runsc` and `baseImage` set to the profile's image, create a Box, run a command, then suspend and resume it. Unless you used `--skip-smoke`, the installer already created a template named `local-runsc` with a stable revision, so you can create a Box from it right away:
-
-```sh
-curl -sS -X POST "$CELLBOX_API_URL/v1/boxes" \
-  -H 'Content-Type: application/json' -H 'X-Cellbox-Client-ID: local' \
-  -d '{"templateId":"<id of the local-runsc template>","ownerKey":"try-1"}'
-```
+Set `CELLBOX_CLIENT_ID=local` and follow the [REST quick start](rest-quickstart.md) to create a Box from an image, query it, and run a command. For a native MCP client, add `$CELLBOX_API_URL/mcp` as a Streamable HTTP server. Use the same client namespace via the `X-Cellbox-Client-ID` header when overriding the server default.
 
 Check the service with `systemctl status cellbox-local` and `journalctl -u cellbox-local`.
 

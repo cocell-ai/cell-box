@@ -111,11 +111,11 @@ func (s *Service) suspendIdleSandboxes(now time.Time) error {
 
 // Only unpinned requests may follow a new generation. Generation-bound exec
 // uses a fresh handle acquired by the connector before submitting the command.
-func (s *Service) beginOnDemand(ctx context.Context, client, id string, service bool) (boxRecord, func(), error) {
+func (s *Service) beginOnDemand(ctx context.Context, client, id string, service bool, cancellations ...context.CancelFunc) (boxRecord, func(), error) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	for range 5 {
-		b, release, err := s.beginIOWithPolicy(client, id, service)
+		b, release, err := s.beginIOWithPolicy(client, id, service, cancellations...)
 		if err == nil || !b.IdleSuspended || !s.remoteSandbox(b) {
 			return b, release, err
 		}

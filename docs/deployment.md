@@ -2,27 +2,18 @@
 
 This guide covers deploying Cellbox to a single Kubernetes node (plain containerd or k3s). Prepare the node first, following [node installation](node-installation.md). That means the Cellbox gVisor build (upstream gVisor is not enough), the Cellbox runsc wrapper and the containerd handler. The Helm chart does not install any of these host components. For using Cellbox once it runs, see [usage](cellbox-usage.md).
 
-The chart is not published to a chart registry. Install it from the repository path `charts/cellbox`.
+## Use a published release
 
-## Build and publish the image
-
-The backend needs Go 1.26 or later. From the repository root, run:
+Download and verify `cellbox-linux-amd64.tar.gz` from [GitHub Releases](https://github.com/cocell-ai/cell-box/releases/latest). Use the chart at `charts/cellbox` inside the archive and set `server.image` to the matching published image. The server image uses `ghcr.io/cocell-ai/cellbox-server:<full-commit-sha>`. Resolve that tag to its digest before recording it in your Helm values.
 
 ```sh
-make check
-make build
+sha256sum --check cellbox-linux-amd64.tar.gz.sha256
+tar -xzf cellbox-linux-amd64.tar.gz
+cd cellbox-linux-amd64
+sha256sum --check SHA256SUMS
 ```
 
-`make build` writes to `dist/release`. The output contains the binaries, the chart, `docs/`, the OpenAPI spec and the `sdk/go/` sources. Building the output directory does not upgrade a cluster.
-
-It produces `dist/release/cellbox-server`, the guest agent and the wrapper. The Cellbox API and the node runtime run as one process in one image:
-
-```sh
-docker build -f images/cellbox-server.Dockerfile -t registry.example.com/team/cellbox-server:v1 dist/release
-docker push registry.example.com/team/cellbox-server:v1
-```
-
-After the push, set the image (preferably by digest) in `server.image`. The chart's default is `ghcr.io/jingyugao/cellbox-server:0.1.0`, which is only a default value: the chart never uses an image you built unless you set `server.image`. The host's gVisor build, containerd handler and wrapper are maintained separately, as described in [node installation](node-installation.md).
+For development from a source checkout, `make build` prepares the binaries, chart and OpenAPI spec under `dist/release`. Use `images/cellbox-server.Dockerfile` with that directory as the image build context. Set `server.image` to the resulting registry digest.
 
 ## Configure storage, node and builder
 
@@ -31,7 +22,7 @@ Use [`charts/cellbox/values.yaml`](../charts/cellbox/values.yaml) as the referen
 | Setting | Requirement for a single-node deployment |
 | --- | --- |
 | `server.nodeName` | Required. The name of the Kubernetes node. The single `cellbox-server` process is pinned to it. |
-| `server.image` | The server image. Set it to the image you built. |
+| `server.image` | The server image digest for your Cellbox release. |
 | `api.replicas` | Keep at 1. Single-node operation does not scale out; a Kubernetes Lease selects the one active process. |
 | `storage.hostPath` | The single durable data directory, default `/var/lib/cellbox-data`. Holds `cellbox.db`, `runtime-journal.log` (recent resume state not yet written to the database), build logs and temporary files used to validate archive downloads. |
 | `storage.existingClaim` | Optional. If you provide an existing PVC, the data directory uses it instead of `storage.hostPath`. |
@@ -99,6 +90,6 @@ kubectl --context "$CELLBOX_CONTEXT" -n "$CELLBOX_NAMESPACE" \
   port-forward --address 127.0.0.1 svc/cellbox-api 18092:8090
 ```
 
-In another terminal, set `CELLBOX_API_URL=http://127.0.0.1:18092`. Then follow the [REST quickstart](rest-quickstart.md) to check build, create, exec, file access and suspend/resume. An existing port-forward may break when the Pod is replaced; start it again.
+In another terminal, set `CELLBOX_API_URL=http://127.0.0.1:18092`. Then follow the [REST quickstart](rest-quickstart.md) to create a Box directly from an image and run a command. An existing port-forward may break when the Pod is replaced; start it again.
 
 A Running `cellbox-server` Pod does not replace that functional check. A warm Pod whose business container has not started can show `ContainerCreating`. To decide whether warm-up is ready, read the fresh `readySlots` in the revision's `/warm-pool` status, which this process maintains. That readiness only means the slot is prepared for a resume; it says nothing about the health of the application.

@@ -143,6 +143,7 @@ func NewContext(parent context.Context, config Config, providers map[string]boxp
 	s.startRetention()
 	s.startRuntimeObservers()
 	s.startSandboxIdle()
+	s.startOpenSandboxExpiry()
 	return s, nil
 }
 func (s *Service) Done() <-chan struct{} { return s.ctx.Done() }
@@ -375,6 +376,9 @@ func (s *Service) launchWithCommitContext(request context.Context, op Operation,
 				b.Box.Version++
 				if workErr != nil && (op.Kind == "create" || op.Kind == "restore") {
 					b.Box.Phase = "failed"
+					b.Box.Error = cloneError(workErr)
+				}
+				if workErr != nil && op.Kind == "destroy" && b.OpenSandbox != nil {
 					b.Box.Error = cloneError(workErr)
 				}
 				if err = tx.PutBox(b); err != nil {
@@ -858,6 +862,7 @@ func (s *Service) provision(ctx context.Context, id string) (Box, error) {
 }
 
 type createRequest struct {
+	openSandbox *openSandboxCreateInput
 	// Omit for the operator default. An explicit empty list opts out.
 	Roles        []string     `json:"roles,omitzero"`
 	HTTPService  *HTTPService `json:"httpService,omitempty"`
@@ -947,6 +952,11 @@ func (s *Service) create(ctx context.Context, client string, input createRequest
 	if err != nil {
 		return Operation{}, err
 	}
+	if input.openSandbox != nil {
+		if err := input.openSandbox.apply(&profile); err != nil {
+			return Operation{}, err
+		}
+	}
 	id := input.ID
 	kind, phase := "create", "creating"
 	if archiveID != "" {
@@ -956,6 +966,9 @@ func (s *Service) create(ctx context.Context, client string, input createRequest
 		OwnerKey: input.OwnerKey, ProfileID: profile.ID, Phase: phase, Version: 1, Image: imageRef, Workspace: profile.Guest.Workspace,
 		Capabilities: profileCapabilities(profile), CreatedAt: time.Now().UTC()},
 		ClientID: client, Profile: profile, Staged: archiveID != "" || input.Staged, RestoreComplete: input.Staged && archiveID == "", RestoreArchiveID: archiveID, AcceptImageChange: acceptImageChange}
+	if input.openSandbox != nil {
+		initial.OpenSandbox = input.openSandbox.state(profile.Guest.Command)
+	}
 	if profile.Provider == "resumable-k8s-pod" || profile.Provider == "local-runsc" {
 		initial.GuestIdentity = randomID("guest-")
 	}
@@ -1228,6 +1241,9 @@ func (s *Service) execute(client, id string, input execInput) (Operation, error)
 		b, err = tx.Box(client, id)
 		if err != nil {
 			return err
+		}
+		if b.OpenSandbox != nil && !b.activeOpenSandbox(time.Now()) {
+			return apiError("NOT_FOUND", "Sandbox has expired or is terminating")
 		}
 		if err = busy(tx, b); err != nil {
 			return err

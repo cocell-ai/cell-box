@@ -20,20 +20,21 @@ import (
 )
 
 type Server struct {
-	cfg            guestapi.Config
-	self           string
-	launch         func(guestapi.Config) (*os.Process, error)
-	tools          map[string]compiledTool
-	staged         bool
-	mu             sync.Mutex
-	active         bool
-	restoring      bool
-	busy           int
-	proc           *os.Process
-	proxyTransport *http.Transport
-	identityMu     sync.Mutex
-	identity       string
-	boxID          string
+	cfg                 guestapi.Config
+	self                string
+	launch              func(guestapi.Config) (*os.Process, error)
+	tools               map[string]compiledTool
+	staged              bool
+	mu                  sync.Mutex
+	active              bool
+	restoring           bool
+	busy                int
+	proc                *os.Process
+	proxyTransport      *http.Transport
+	identityMu          sync.Mutex
+	identity            string
+	boxID               string
+	openSandboxCommands *openSandboxCommands
 }
 
 func NewServer(c guestapi.Config, self string, staged bool) (*Server, error) {
@@ -47,7 +48,8 @@ func NewServer(c guestapi.Config, self string, staged bool) (*Server, error) {
 	transport := &http.Transport{Proxy: nil, MaxIdleConns: 64, MaxIdleConnsPerHost: 8, IdleConnTimeout: 30 * time.Second, ResponseHeaderTimeout: 30 * time.Second}
 	return &Server{
 		cfg: c, self: self, tools: tools, staged: staged, proxyTransport: transport,
-		identity: c.Env[guestapi.InstanceIDEnv], boxID: c.Env[guestapi.BoxIDEnv],
+		openSandboxCommands: newOpenSandboxCommands(),
+		identity:            c.Env[guestapi.InstanceIDEnv], boxID: c.Env[guestapi.BoxIDEnv],
 		launch: func(cfg guestapi.Config) (*os.Process, error) { return startWorkload(self, cfg) },
 	}, nil
 }
@@ -64,6 +66,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/ports/listening", s.portsListeningHandler)
 	mux.HandleFunc("POST /v1/exec", s.execHandler)
 	mux.HandleFunc("GET "+guestapi.ExecStreamPath, s.execStreamHandler)
+	s.registerOpenSandboxCommandRoutes(mux)
+	s.registerOpenSandboxFileRoutes(mux)
 	mux.HandleFunc("GET /v1/files", s.fileHandler)
 	mux.HandleFunc("PUT /v1/files", s.fileHandler)
 	mux.HandleFunc("GET /v1/archive", s.archiveHandler)
@@ -347,6 +351,7 @@ func (s *Server) ListenAndServe() error {
 
 func (s *Server) Shutdown() {
 	s.proxyTransport.CloseIdleConnections()
+	s.openSandboxCommands.close()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.proc != nil {
